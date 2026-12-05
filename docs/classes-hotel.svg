@@ -1,0 +1,106 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="l02-uml-svg l02-classes-svg" viewBox="0 0 1172 1124" width="1172" height="1124" role="img" aria-label="Tayyor klasslar diagrammasi: mehmonxona bron qilish ilovasi, 1-versiya. Yuqorida: BookingService har bir soʻrovni bajaradi. Oʻrtada: u foydalanadigan yordamchilar (punktir strelkalar): ReservationStore barcha bronlarni saqlaydi, EmailSender tasdiqlash xatlarini yuboradi, ReservationStatus esa ruxsat etilgan ikkita holatni sanab oʻtadi. Pastda: maʼlumotlar. Har bir Reservation bitta Guest ga tegishli, bitta Room dan foydalanadi va bitta DateRange ga egalik qiladi. Bu siz 7-qadamda kodga aylantiradigan diagramma."><style>svg{color:#17334c;background:#fff}text{fill:#17334c;font:18px 'Segoe UI',sans-serif;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}.l02-uml-class-box,.l02-uml-participant-box{fill:#fff;stroke:#17334c;stroke-width:2.5}.l02-uml-participant-box{fill:#dcebf5}.l02-uml-compartment{stroke:#8aa6bb;stroke-width:1.5}.l02-uml-class-name,.l02-uml-participant-label{font-weight:700;text-anchor:middle}.l02-uml-kind{font-size:14px;text-anchor:middle}.l02-uml-relation-label,.l02-uml-message-label{text-anchor:middle}.l02-uml-relation path,.l02-uml-message,.l02-uml-lifeline{fill:none;stroke:#17334c;stroke-width:2.7}.l02-uml-open-marker{fill:none;stroke:#17334c;stroke-width:1.8}.l02-uml-triangle-marker{fill:#fff;stroke:#17334c}.l02-uml-composition-marker,.l02-uml-message-marker{fill:#17334c;stroke:#17334c}.l02-uml-lifeline,.is-reply{stroke-dasharray:8 7}</style><defs>
+    <marker id="hotel-diagram-dependency-arrow" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto"><path d="M0 0 L10 5.5 L0 11" class="l02-uml-open-marker" /></marker>
+    <marker id="hotel-diagram-triangle" markerWidth="15" markerHeight="15" refX="13" refY="7.5" orient="auto"><path d="M0 0 L13 7.5 L0 15 Z" class="l02-uml-triangle-marker" /></marker>
+    <marker id="hotel-diagram-composition-diamond" markerUnits="userSpaceOnUse" markerWidth="20" markerHeight="14" refX="0" refY="7" orient="auto"><path d="M0 7 L10 0 L20 7 L10 14 Z" class="l02-uml-composition-marker" /></marker>
+    <marker id="hotel-diagram-message-arrow" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto"><path d="M0 0 L10 5.5 L0 11 Z" class="l02-uml-message-marker" /></marker>
+    <marker id="hotel-diagram-reply-arrow" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto"><path d="M0 0 L10 5.5 L0 11" class="l02-uml-open-marker" /></marker>
+  </defs><g class="l02-uml-relation is-dependency">
+      <path d="M579 264 V314 H413 V364" stroke-dasharray="8 6" marker-end="url(#hotel-diagram-dependency-arrow)" />
+
+
+      <text class="l02-uml-relation-label" x="496" y="302" text-anchor="middle">foydalanadi</text>
+    </g><g class="l02-uml-relation is-dependency">
+      <path d="M678 264 V359 H812.75 V454" stroke-dasharray="8 6" marker-end="url(#hotel-diagram-dependency-arrow)" />
+
+
+      <text class="l02-uml-relation-label" x="745.375" y="347" text-anchor="middle">foydalanadi</text>
+    </g><g class="l02-uml-relation is-association">
+      <path d="M352.3333333333333 704 V639 H157 V604" />
+
+      <text class="l02-uml-multiplicity" x="171" y="632" text-anchor="start">1</text>
+      <text class="l02-uml-relation-label" x="254.66666666666666" y="627" text-anchor="middle">egalik qiladi</text>
+    </g><g class="l02-uml-relation is-association">
+      <path d="M512 604 V669 H390.66666666666663 V704" />
+
+      <text class="l02-uml-multiplicity" x="404.66666666666663" y="692" text-anchor="start">0..*</text>
+      <text class="l02-uml-relation-label" x="451.3333333333333" y="657" text-anchor="middle">saqlaydi</text>
+    </g><g class="l02-uml-relation is-association">
+      <path d="M157 844 V966 H429 V914" />
+      <text class="l02-uml-multiplicity" x="143" y="871" text-anchor="end">1</text>
+      <text class="l02-uml-multiplicity" x="443" y="941" text-anchor="start">0..*</text>
+      <text class="l02-uml-relation-label" x="293" y="954" text-anchor="middle">qiladi</text>
+    </g><g class="l02-uml-relation is-association">
+      <path d="M467.3333333333333 914 V1028 H701 V844" />
+      <text class="l02-uml-multiplicity" x="453.3333333333333" y="1004" text-anchor="end">0..*</text>
+      <text class="l02-uml-multiplicity" x="715" y="871" text-anchor="start">1</text>
+      <text class="l02-uml-relation-label" x="584.1666666666666" y="1016" text-anchor="middle">band qiladi</text>
+    </g><g class="l02-uml-relation is-composition">
+      <path d="M505.6666666666667 914 V1090 H973 V914" marker-start="url(#hotel-diagram-composition-diamond)" />
+      <text class="l02-uml-multiplicity" x="491.6666666666667" y="941" text-anchor="end">1</text>
+      <text class="l02-uml-multiplicity" x="987" y="941" text-anchor="start">1</text>
+      <text class="l02-uml-relation-label" x="739.3333333333334" y="1078" text-anchor="middle">yashash sanalariga egalik qiladi</text>
+    </g><g class="l02-uml-class" data-class="BookingService">
+      <rect class="l02-uml-class-box" x="480" y="54" width="297" height="210" />
+      <line class="l02-uml-compartment" x1="480" x2="777" y1="112" y2="112" />
+      <text class="l02-uml-class-name" x="628.5" y="99"><tspan x="628.5" dy="0">BookingService</tspan></text>
+
+      <text class="l02-uml-member" x="498" y="136"><tspan x="498" dy="0">rooms</tspan></text>
+      <line class="l02-uml-compartment" x1="480" x2="777" y1="162" y2="162" />
+      <text class="l02-uml-member" x="498" y="180"><tspan x="498" dy="0">FindFreeRooms(stay)</tspan><tspan x="498" dy="26">Reserve(guest, room, stay)</tspan><tspan x="498" dy="26">Cancel(id)</tspan></text>
+    </g><g class="l02-uml-class" data-class="ReservationStatus">
+      <rect class="l02-uml-class-box" x="42" y="464" width="230" height="140" />
+      <line class="l02-uml-compartment" x1="42" x2="272" y1="522" y2="522" />
+      <text class="l02-uml-class-name" x="157" y="509"><tspan x="157" dy="0">ReservationStatus</tspan></text>
+      <text class="l02-uml-kind" x="157" y="482"><tspan x="157" dy="0">«enumeration»</tspan></text>
+      <text class="l02-uml-member" x="60" y="546"><tspan x="60" dy="0">Confirmed</tspan><tspan x="60" dy="26">Cancelled</tspan></text>
+
+
+    </g><g class="l02-uml-class" data-class="ReservationStore">
+      <rect class="l02-uml-class-box" x="314" y="364" width="297" height="240" />
+      <line class="l02-uml-compartment" x1="314" x2="611" y1="422" y2="422" />
+      <text class="l02-uml-class-name" x="462.5" y="409"><tspan x="462.5" dy="0">ReservationStore</tspan></text>
+
+      <text class="l02-uml-member" x="332" y="446"><tspan x="332" dy="0">rows</tspan></text>
+      <line class="l02-uml-compartment" x1="314" x2="611" y1="472" y2="472" />
+      <text class="l02-uml-member" x="332" y="490"><tspan x="332" dy="0">HasOverlap(room, stay)</tspan><tspan x="332" dy="26">Save(reservation)</tspan><tspan x="332" dy="26">Find(id)</tspan><tspan x="332" dy="26">CountConfirmed(room, stay)</tspan></text>
+    </g><g class="l02-uml-class" data-class="EmailSender">
+      <rect class="l02-uml-class-box" x="650" y="454" width="325.5" height="150" />
+      <line class="l02-uml-compartment" x1="650" x2="975.5" y1="512" y2="512" />
+      <text class="l02-uml-class-name" x="812.75" y="499"><tspan x="812.75" dy="0">EmailSender</tspan></text>
+
+      <text class="l02-uml-member" x="668" y="536"><tspan x="668" dy="0">Sent</tspan></text>
+      <line class="l02-uml-compartment" x1="650" x2="975.5" y1="562" y2="562" />
+      <text class="l02-uml-member" x="668" y="580"><tspan x="668" dy="0">SendConfirmation(reservation)</tspan></text>
+    </g><g class="l02-uml-class" data-class="Guest">
+      <rect class="l02-uml-class-box" x="42" y="704" width="230" height="140" />
+      <line class="l02-uml-compartment" x1="42" x2="272" y1="762" y2="762" />
+      <text class="l02-uml-class-name" x="157" y="749"><tspan x="157" dy="0">Guest</tspan></text>
+
+      <text class="l02-uml-member" x="60" y="786"><tspan x="60" dy="0">Name</tspan><tspan x="60" dy="26">Email</tspan></text>
+
+
+    </g><g class="l02-uml-class" data-class="Reservation">
+      <rect class="l02-uml-class-box" x="314" y="704" width="230" height="210" />
+      <line class="l02-uml-compartment" x1="314" x2="544" y1="762" y2="762" />
+      <text class="l02-uml-class-name" x="429" y="749"><tspan x="429" dy="0">Reservation</tspan></text>
+
+      <text class="l02-uml-member" x="332" y="786"><tspan x="332" dy="0">Id</tspan><tspan x="332" dy="26">Status</tspan></text>
+      <line class="l02-uml-compartment" x1="314" x2="544" y1="842" y2="842" />
+      <text class="l02-uml-member" x="332" y="860"><tspan x="332" dy="0">Blocks(room, stay)</tspan><tspan x="332" dy="26">Cancel()</tspan></text>
+    </g><g class="l02-uml-class" data-class="Room">
+      <rect class="l02-uml-class-box" x="586" y="704" width="230" height="140" />
+      <line class="l02-uml-compartment" x1="586" x2="816" y1="762" y2="762" />
+      <text class="l02-uml-class-name" x="701" y="749"><tspan x="701" dy="0">Room</tspan></text>
+
+      <text class="l02-uml-member" x="604" y="786"><tspan x="604" dy="0">Number</tspan><tspan x="604" dy="26">Type</tspan></text>
+
+
+    </g><g class="l02-uml-class" data-class="DateRange">
+      <rect class="l02-uml-class-box" x="858" y="704" width="230" height="210" />
+      <line class="l02-uml-compartment" x1="858" x2="1088" y1="762" y2="762" />
+      <text class="l02-uml-class-name" x="973" y="749"><tspan x="973" dy="0">DateRange</tspan></text>
+
+      <text class="l02-uml-member" x="876" y="786"><tspan x="876" dy="0">CheckIn</tspan><tspan x="876" dy="26">CheckOut</tspan></text>
+      <line class="l02-uml-compartment" x1="858" x2="1088" y1="842" y2="842" />
+      <text class="l02-uml-member" x="876" y="860"><tspan x="876" dy="0">IsValid()</tspan><tspan x="876" dy="26">Overlaps(other)</tspan></text>
+    </g></svg>

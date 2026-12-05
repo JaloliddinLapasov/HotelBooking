@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" class="l02-uml-svg l02-sequence-svg" viewBox="0 0 1016 780" width="1016" height="780" role="img" aria-label="Maya R7 ni 12–14-noyabrga bron qiladi. Yuqoridan pastga oʻqing. 1-qadamdan oldin ombor boʻsh. BookingService biror narsani saqlashdan oldin ombordan soʻraydi, xat yuborishdan oldin R101 ni saqlaydi va faqat shundan keyin Mayaga javob beradi. Shundan soʻng omborda bitta Confirmed bron boʻladi: R101, Maya, R7, 12–14-noyabr."><style>svg{color:#17334c;background:#fff}text{fill:#17334c;font:18px 'Segoe UI',sans-serif;paint-order:stroke;stroke:#fff;stroke-width:4px;stroke-linejoin:round}.l02-uml-class-box,.l02-uml-participant-box{fill:#fff;stroke:#17334c;stroke-width:2.5}.l02-uml-participant-box{fill:#dcebf5}.l02-uml-compartment{stroke:#8aa6bb;stroke-width:1.5}.l02-uml-class-name,.l02-uml-participant-label{font-weight:700;text-anchor:middle}.l02-uml-kind{font-size:14px;text-anchor:middle}.l02-uml-relation-label,.l02-uml-message-label{text-anchor:middle}.l02-uml-relation path,.l02-uml-message,.l02-uml-lifeline{fill:none;stroke:#17334c;stroke-width:2.7}.l02-uml-open-marker{fill:none;stroke:#17334c;stroke-width:1.8}.l02-uml-triangle-marker{fill:#fff;stroke:#17334c}.l02-uml-composition-marker,.l02-uml-message-marker{fill:#17334c;stroke:#17334c}.l02-uml-lifeline,.is-reply{stroke-dasharray:8 7}</style><defs>
+    <marker id="hotel-diagram-dependency-arrow" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto"><path d="M0 0 L10 5.5 L0 11" class="l02-uml-open-marker" /></marker>
+    <marker id="hotel-diagram-triangle" markerWidth="15" markerHeight="15" refX="13" refY="7.5" orient="auto"><path d="M0 0 L13 7.5 L0 15 Z" class="l02-uml-triangle-marker" /></marker>
+    <marker id="hotel-diagram-composition-diamond" markerUnits="userSpaceOnUse" markerWidth="20" markerHeight="14" refX="0" refY="7" orient="auto"><path d="M0 7 L10 0 L20 7 L10 14 Z" class="l02-uml-composition-marker" /></marker>
+    <marker id="hotel-diagram-message-arrow" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto"><path d="M0 0 L10 5.5 L0 11 Z" class="l02-uml-message-marker" /></marker>
+    <marker id="hotel-diagram-reply-arrow" markerWidth="11" markerHeight="11" refX="10" refY="5.5" orient="auto"><path d="M0 0 L10 5.5 L0 11" class="l02-uml-open-marker" /></marker>
+  </defs><g class="l02-uml-participant">
+    <rect class="l02-uml-participant-box" x="42" y="48" width="180" height="56" />
+    <text class="l02-uml-participant-label" x="132" y="79"><tspan x="132" dy="0">Maya</tspan></text>
+    <path class="l02-uml-lifeline" d="M132 104 V740" />
+  </g><g class="l02-uml-participant">
+    <rect class="l02-uml-participant-box" x="264" y="48" width="192" height="56" />
+    <text class="l02-uml-participant-label" x="360" y="79"><tspan x="360" dy="0">BookingService</tspan></text>
+    <path class="l02-uml-lifeline" d="M360 104 V740" />
+  </g><g class="l02-uml-participant">
+    <rect class="l02-uml-participant-box" x="498" y="48" width="212" height="56" />
+    <text class="l02-uml-participant-label" x="604" y="79"><tspan x="604" dy="0">ReservationStore</tspan></text>
+    <path class="l02-uml-lifeline" d="M604 104 V740" />
+  </g><g class="l02-uml-participant">
+    <rect class="l02-uml-participant-box" x="752" y="48" width="180" height="56" />
+    <text class="l02-uml-participant-label" x="842" y="79"><tspan x="842" dy="0">EmailSender</tspan></text>
+    <path class="l02-uml-lifeline" d="M842 104 V740" />
+  </g><g class="l02-uml-message-group">
+      <path class="l02-uml-message" d="M132 218 H360" marker-end="url(#hotel-diagram-message-arrow)" />
+      <text class="l02-uml-message-label" x="246" y="202"><tspan x="246" dy="0">1. Reserve(Maya, R7, 12–14 Nov)</tspan></text>
+    </g><g class="l02-uml-message-group">
+      <path class="l02-uml-message" d="M360 300 H604" marker-end="url(#hotel-diagram-message-arrow)" />
+      <text class="l02-uml-message-label" x="482" y="284"><tspan x="482" dy="0">2. HasOverlap(R7, 12–14 Nov)</tspan></text>
+    </g><g class="l02-uml-message-group">
+      <path class="l02-uml-message is-reply" d="M604 382 H360" marker-end="url(#hotel-diagram-reply-arrow)" />
+      <text class="l02-uml-message-label" x="482" y="340"><tspan x="482" dy="0">3. false:</tspan><tspan x="482" dy="26">hech bir bron bilan umumiy tun yoʻq</tspan></text>
+    </g><g class="l02-uml-message-group">
+      <path class="l02-uml-message" d="M360 484 H604" marker-end="url(#hotel-diagram-message-arrow)" />
+      <text class="l02-uml-message-label" x="482" y="468"><tspan x="482" dy="0">4. Save(R101, Confirmed)</tspan></text>
+    </g><g class="l02-uml-message-group">
+      <path class="l02-uml-message" d="M360 566 H842" marker-end="url(#hotel-diagram-message-arrow)" />
+      <text class="l02-uml-message-label" x="601" y="550"><tspan x="601" dy="0">5. SendConfirmation(R101)</tspan></text>
+    </g><g class="l02-uml-message-group">
+      <path class="l02-uml-message is-reply" d="M360 648 H132" marker-end="url(#hotel-diagram-reply-arrow)" />
+      <text class="l02-uml-message-label" x="246" y="632"><tspan x="246" dy="0">6. Accepted R101</tspan></text>
+    </g></svg>
