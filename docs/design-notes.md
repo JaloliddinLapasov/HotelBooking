@@ -34,3 +34,10 @@ See the **Classes - after** page in `diagrams.drawio`.
 ## Proof
 
 The eight tests cover the six P03 behavior checks plus R6 notification failure and the new SMS sender. The notification failure is returned as `NotificationFailed` while the reservation remains saved and `Accepted`. The tests, normal demo, and race demo are run after the refactor to verify behavior.
+
+# P05 design notes
+## Bounded contexts
+
+P05 is design-only; it does not change the P04 code. [quality-scenarios.md](quality-scenarios.md) makes six quality goals measurable. [contexts.md](contexts.md) defines the hotel vocabulary, the Rooms, Reservations, Payments, and Notifications contexts, their eight rule owners, and the contracts between them. The **Context map** page in `diagrams.drawio` visualizes the three context boundaries.
+
+The Reservations context owns booking and reservation status. Notifications owns message status and receives a `ReservationConfirmed` announcement only after a booking is saved. Therefore a delivery failure cannot change or cancel a reservation.
