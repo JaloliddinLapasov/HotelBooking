@@ -2,32 +2,36 @@
 // dotnet run            -> the normal demo
 // dotnet run -- --race  -> two guests book the same room at the same moment
 
-var r7 = new Room("R7", "Standard");
-var r8 = new Room("R8", "Deluxe");
-var maya = new Guest("Maya", "maya@example.com");
-var omar = new Guest("Omar", "omar@example.com");
-var nora = new Guest("Nora", "nora@example.com");
+internal class Program {
+    private static readonly Room r7 = new("R7", "Standard");
+    private static readonly Room r8 = new("R8", "Deluxe");
+    private static readonly Guest maya = new("Maya", "maya@example.com");
+    private static readonly Guest omar = new("Omar", "omar@example.com");
+    private static readonly Guest nora = new("Nora", "nora@example.com");
 
-if (args.Contains("--race")) RunRace(); else RunDemo();
+    public static void Main(string[] args)
+    {
+        if (args.Contains("--race")) RunRace(); else RunDemo();
+    }
 
-void RunDemo()
-{
-    var store = new ReservationStore();
-    var email = new EmailSender();
-    var service = new BookingService([r7, r8], store, email);
+    private static void RunDemo()
+    {
+        var store = new ReservationStore();
+        var email = new EmailSender();
+        var service = new BookingService([r7, r8], store, email);
 
-    Console.WriteLine($"Free rooms 12-14 Nov: {Names(service.FindFreeRooms(Nov(12, 14)))}");
-    Console.WriteLine($"Maya books R7 12-14 Nov: {service.Reserve(maya, r7, Nov(12, 14))}");
-    Console.WriteLine($"Omar books R7 13-15 Nov: {service.Reserve(omar, r7, Nov(13, 15))}");
-    Console.WriteLine($"Nora books R7 14-16 Nov: {service.Reserve(nora, r7, Nov(14, 16))}");
-    Console.WriteLine($"Omar books R8 15-15 Nov: {service.Reserve(omar, r8, Nov(15, 15))}");
-    Console.WriteLine($"Free rooms 12-14 Nov: {Names(service.FindFreeRooms(Nov(12, 14)))}");
-    Console.WriteLine($"Maya cancels R101: {service.Cancel("R101")}");
-    Console.WriteLine($"Free rooms 12-14 Nov: {Names(service.FindFreeRooms(Nov(12, 14)))}");
-    Console.WriteLine($"Confirmation emails sent: {email.Sent}");
-}
+        Console.WriteLine($"Free rooms 12-14 Nov: {Names(service.FindFreeRooms(Nov(12, 14)))}");
+        Console.WriteLine($"Maya books R7 12-14 Nov: {service.Reserve(maya, r7, Nov(12, 14))}");
+        Console.WriteLine($"Omar books R7 13-15 Nov: {service.Reserve(omar, r7, Nov(13, 15))}");
+        Console.WriteLine($"Nora books R7 14-16 Nov: {service.Reserve(nora, r7, Nov(14, 16))}");
+        Console.WriteLine($"Omar books R8 15-15 Nov: {service.Reserve(omar, r8, Nov(15, 15))}");
+        Console.WriteLine($"Free rooms 12-14 Nov: {Names(service.FindFreeRooms(Nov(12, 14)))}");
+        Console.WriteLine($"Maya cancels R101: {service.Cancel("R101")}");
+        Console.WriteLine($"Free rooms 12-14 Nov: {Names(service.FindFreeRooms(Nov(12, 14)))}");
+        Console.WriteLine($"Confirmation emails sent: {email.Sent}");
+    }
 
-void RunRace()
+static void RunRace()
 {
     var store = new ReservationStore();
     // Each request now spends half a second between checking and saving.
@@ -53,10 +57,10 @@ void RunRace()
         : "Only one guest has R7.");
 }
 
-DateRange Nov(int checkIn, int checkOut) =>
+static DateRange Nov(int checkIn, int checkOut) =>
     new(new DateOnly(2026, 11, checkIn), new DateOnly(2026, 11, checkOut));
 
-string Names(IEnumerable<Room> rooms) => string.Join(", ", rooms.Select(room => room.Number));
+static string Names(IEnumerable<Room> rooms) => string.Join(", ", rooms.Select(room => room.Number));
 
 // The stay: check-in day included, check-out day excluded (half-open).
 readonly record struct DateRange(DateOnly CheckIn, DateOnly CheckOut)
@@ -150,4 +154,5 @@ class BookingService(IReadOnlyList<Room> rooms, ReservationStore store, EmailSen
     }
 
     public bool Cancel(string reservationId) => store.Find(reservationId)?.Cancel() ?? false;
+}
 }
