@@ -1,0 +1,72 @@
+<mxfile host="app.diagrams.net" modified="2026-12-06T00:00:00.000Z" agent="Copilot" version="24.7.17" type="device">
+  <diagram id="classes-before" name="Classes - before">
+    <mxGraphModel dx="1200" dy="800" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="before-booking" value="BookingService&#xa;FindFreeRooms(stay)&#xa;Reserve(guest, room, stay)&#xa;Cancel(id)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=12;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="410" y="130" width="300" height="160" as="geometry"/>
+        </mxCell>
+        <mxCell id="before-store" value="ReservationStore&#xa;rows&#xa;HasOverlap(room, stay)&#xa;Save(reservation)&#xa;Find(id)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=12;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="110" y="440" width="300" height="150" as="geometry"/>
+        </mxCell>
+        <mxCell id="before-email" value="EmailSender&#xa;Sent&#xa;SendConfirmation(reservation)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=12;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="720" y="440" width="300" height="120" as="geometry"/>
+        </mxCell>
+        <mxCell id="before-store-use" value="uses this concrete class" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1" source="before-booking" target="before-store">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="before-email-use" value="uses this concrete class" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1" source="before-booking" target="before-email">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+  <diagram id="classes-after" name="Classes - after">
+    <mxGraphModel dx="1400" dy="900" grid="1" gridSize="10" guides="1" tooltips="1" connect="1" arrows="1" fold="1" page="1" pageScale="1" pageWidth="1169" pageHeight="827" math="0" shadow="0">
+      <root>
+        <mxCell id="0"/>
+        <mxCell id="1" parent="0"/>
+        <mxCell id="after-store-contract" value="«interface»&#xa;IReservationStore&#xa;Count&#xa;HasOverlap(room, stay)&#xa;Save(reservation)&#xa;Find(id)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=12;fontSize=14;fillColor=#fff2cc;" vertex="1" parent="1">
+          <mxGeometry x="60" y="160" width="250" height="170" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-notification-contract" value="«interface»&#xa;INotificationSender&#xa;SendConfirmation(reservation)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=12;fontSize=14;fillColor=#fff2cc;" vertex="1" parent="1">
+          <mxGeometry x="60" y="470" width="250" height="130" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-booking" value="BookingService&#xa;FindFreeRooms(stay)&#xa;Reserve(guest, room, stay)&#xa;FindReservation(id)&#xa;Cancel(id)" style="rounded=0;whiteSpace=wrap;html=1;align=left;verticalAlign=middle;spacingLeft=12;fontSize=14;fillColor=#dae8fc;" vertex="1" parent="1">
+          <mxGeometry x="430" y="300" width="290" height="180" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-store" value="InMemoryReservationStore" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="850" y="90" width="270" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-email" value="EmailNotificationSender" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="850" y="250" width="270" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-sms" value="SmsNotificationSender" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="850" y="430" width="270" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-fake" value="FakeNotificationSender (tests)" style="rounded=0;whiteSpace=wrap;html=1;align=center;verticalAlign=middle;fontSize=14;" vertex="1" parent="1">
+          <mxGeometry x="850" y="610" width="270" height="70" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-booking-store-use" value="uses" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1" source="after-booking" target="after-store-contract">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-booking-notification-use" value="uses" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=open;endFill=0;" edge="1" parent="1" source="after-booking" target="after-notification-contract">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-store-implements" value="implements" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=block;endFill=0;" edge="1" parent="1" source="after-store" target="after-store-contract">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-email-implements" value="implements" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=block;endFill=0;" edge="1" parent="1" source="after-email" target="after-notification-contract">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-sms-implements" value="implements" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=block;endFill=0;" edge="1" parent="1" source="after-sms" target="after-notification-contract">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+        <mxCell id="after-fake-implements" value="implements" style="edgeStyle=orthogonalEdgeStyle;rounded=0;orthogonalLoop=1;jettySize=auto;html=1;dashed=1;endArrow=block;endFill=0;" edge="1" parent="1" source="after-fake" target="after-notification-contract">
+          <mxGeometry relative="1" as="geometry"/>
+        </mxCell>
+      </root>
+    </mxGraphModel>
+  </diagram>
+</mxfile>
