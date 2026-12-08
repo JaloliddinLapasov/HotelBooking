@@ -71,3 +71,9 @@ The API caches the complete free-room result by stay, using `availability:{versi
 The initial overlap check remains a fast user-facing refusal, but it is not the integrity boundary. `InMemoryReservationStore.Save` checks and inserts under one lock, while PostgreSQL enforces the same half-open date-range rule with a partial GiST exclusion constraint. The store maps only PostgreSQL exclusion violations to `OverlapRejectedException`; `BookingService` maps that rejection to `Unavailable` (HTTP 409). Database-generated reservation IDs remain unique across app instances.
 
 The race harness and its observed interleaving are in [interleaving.md](interleaving.md); the comparison of the four locking strategies is in [adr-003-booking-concurrency.md](adr-003-booking-concurrency.md).
+
+# P10 bounded notification processing
+Confirmed bookings enqueue their email in a bounded channel and return without waiting for delivery. Queue-full notifications are counted and rejected while the booking remains accepted. Graceful host shutdown completes the channel and waits for the worker to drain it, subject to the host shutdown timeout. See [adr-004-notification-concurrency.md](adr-004-notification-concurrency.md) and [queue-trace.md](queue-trace.md).
+
+# P11 safe retry
+`Idempotency-Key` claims and reservation inserts share a PostgreSQL transaction. A duplicate-key unique violation is handled only after rolling back that transaction; the stored hash selects either the original 201 response or a 422 mismatch. The API retry helper uses capped exponential full jitter, a five-attempt ceiling, and an overall deadline. See [adr-005-idempotent-booking.md](adr-005-idempotent-booking.md).

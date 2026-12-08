@@ -26,6 +26,12 @@ These are estimates from assumptions, not measurements. P08 measures the running
 | Reservation storage | 20 × 365 × 600 bytes | 4.38 MB per year |
 | Bandwidth, peak | 3.33 × 2 KB; 0.17 × 2,000 KB | 6.67 KB/s search answers; 333 KB/s photos |
 
+## P10 notification queue
+
+The notification queue is bounded (default capacity 100) and has one worker. A worker can have one email in flight in addition to the items waiting in the queue. Queue saturation rejects only the email; the already confirmed booking remains accepted. Set `HOTEL_EMAIL_SECONDS=1` to simulate a one-second sender and `HOTEL_NOTIFICATION_QUEUE_CAPACITY` to run a smaller-capacity burst.
+
+`tools\burst.ps1 -Count 30` submits distinct, non-overlapping reservations concurrently and prints the HTTP outcomes plus `/stats` counters. For a stable saturation test, run the app with a small queue and `HOTEL_EMAIL_SECONDS=1`; see [queue-trace.md](queue-trace.md) for the deterministic one-worker trace.
+
 ## P08 measured results
 
 - The local 1,000-search run measured 13.742 ms p95 without cache and 5.250 ms with Redis (S1 target ≤ 1 second).

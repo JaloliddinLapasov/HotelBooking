@@ -1,5 +1,7 @@
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text.Json;
+using HotelBooking.Notifications;
 using HotelBooking.Reservations;
 using HotelBooking.Rooms;
 
@@ -13,7 +15,20 @@ public static class HotelApi
     {
         app.MapGet("/openapi.yaml", () => Results.Text(openApiYaml, "application/yaml"));
 
-        app.MapGet("/stats", (AvailabilityStats stats) => Results.Ok(stats.Snapshot()));
+        app.MapGet("/stats", (AvailabilityStats stats, NotificationQueueStats notifications) =>
+        {
+            var availability = stats.Snapshot();
+            var queue = notifications.Snapshot();
+            return Results.Ok(new StatsResponse(
+                availability.Searches,
+                availability.DatabaseQueries,
+                availability.CacheHits,
+                availability.CacheMisses,
+                queue.NotificationsAccepted,
+                queue.NotificationsRejected,
+                queue.NotificationsCompleted,
+                queue.NotificationsQueued));
+        });
 
         app.MapGet("/rooms/availability", (
             HttpRequest request,
@@ -112,18 +127,30 @@ public static class HotelApi
                 return Problem(400, "UnknownRoom", $"The hotel has no room with number {body.Room.Trim()}.");
             }
 
-            var result = work.Bookings.Reserve(
-                new Guest(body.GuestName.Trim(), body.GuestEmail.Trim()),
-                room,
-                new DateRange(checkIn, checkOut));
+            string? idempotencyKey = null;
+            if (request.Headers.TryGetValue("Idempotency-Key", out var keyValues))
+            {
+                var keyValue = keyValues.Count == 1 ? keyValues[0] : null;
+                if (keyValue is null || keyValue.Length > 200)
+                {
+                    return Problem(400, "InvalidRequest", "Idempotency-Key must be a single value no longer than 200 characters.");
+                }
+
+                idempotencyKey = keyValue;
+            }
+
+            var guest = new Guest(body.GuestName.Trim(), body.GuestEmail.Trim());
+            var stay = new DateRange(checkIn, checkOut);
+            var requestHash = CreateRequestHash(guest, room, stay);
+            var execution = work.Reserve(guest, room, stay, idempotencyKey, requestHash);
+            var result = execution.Result;
 
             return result.Outcome switch
             {
-                "Accepted" => Results.Json(
-                    InvalidateAndRespond(cache, result),
-                    statusCode: StatusCodes.Status201Created),
+                "Accepted" => RespondToAcceptedBooking(cache, result, execution.Replayed),
                 "Unavailable" => Problem(409, "Unavailable", "The room is booked for at least one night of the stay."),
                 "InvalidDates" => Problem(400, "InvalidDates", "checkOut must be after checkIn."),
+                "IdempotencyKeyReused" => Problem(422, "IdempotencyKeyReused", "This key was used for a different request."),
                 _ => throw new InvalidOperationException($"Unexpected booking outcome: {result.Outcome}")
             };
         });
@@ -143,12 +170,34 @@ public static class HotelApi
         });
     }
 
-    private static ReservationResponse InvalidateAndRespond(
+    private static IResult RespondToAcceptedBooking(
         IAvailabilityCache cache,
-        BookingResult result)
+        BookingResult result,
+        bool replayed)
     {
-        cache.Invalidate();
-        return new ReservationResponse(result.ReservationId!, "Confirmed", result.NotificationFailed);
+        if (!replayed)
+        {
+            cache.Invalidate();
+        }
+
+        return Results.Json(
+            new ReservationResponse(result.ReservationId!, "Confirmed", result.NotificationFailed),
+            statusCode: StatusCodes.Status201Created);
+    }
+
+    private static string CreateRequestHash(Guest guest, Room room, DateRange stay)
+    {
+        var canonicalRequest = JsonSerializer.SerializeToUtf8Bytes(
+            new[]
+            {
+                guest.Name,
+                guest.Email,
+                room.Number,
+                stay.CheckIn.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+                stay.CheckOut.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)
+            },
+            JsonOptions);
+        return Convert.ToHexString(SHA256.HashData(canonicalRequest));
     }
 
     private static bool TryReadStay(IQueryCollection query, out DateRange stay)
@@ -192,5 +241,14 @@ public static class HotelApi
         string? CheckIn,
         string? CheckOut);
     private sealed record ReservationResponse(string Id, string Status, bool NotificationFailed);
+    private sealed record StatsResponse(
+        long Searches,
+        long DatabaseQueries,
+        long CacheHits,
+        long CacheMisses,
+        long NotificationsAccepted,
+        long NotificationsRejected,
+        long NotificationsCompleted,
+        long NotificationsQueued);
     private sealed record ProblemResponse(string Title, int Status, string Detail);
 }

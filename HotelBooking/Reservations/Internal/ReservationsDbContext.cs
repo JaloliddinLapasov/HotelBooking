@@ -6,6 +6,7 @@ public sealed class ReservationsDbContext(DbContextOptions<ReservationsDbContext
     : DbContext(options)
 {
     internal DbSet<ReservationRow> Reservations => Set<ReservationRow>();
+    internal DbSet<IdempotencyKeyRow> IdempotencyKeys => Set<IdempotencyKeyRow>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
@@ -24,6 +25,18 @@ public sealed class ReservationsDbContext(DbContextOptions<ReservationsDbContext
             entity.Property(reservation => reservation.CheckIn).HasColumnName("check_in");
             entity.Property(reservation => reservation.CheckOut).HasColumnName("check_out");
             entity.Property(reservation => reservation.Status).HasColumnName("status").IsRequired();
+        });
+
+        modelBuilder.Entity<IdempotencyKeyRow>(entity =>
+        {
+            entity.ToTable("idempotency_keys");
+            entity.HasKey(row => row.Key).HasName("idempotency_keys_pkey");
+            entity.Property(row => row.Key).HasColumnName("key").IsRequired();
+            entity.Property(row => row.RequestHash).HasColumnName("request_hash").IsRequired();
+            entity.Property(row => row.ReservationId).HasColumnName("reservation_id");
+            entity.Property(row => row.CreatedAt)
+                .HasColumnName("created_at")
+                .HasDefaultValueSql("now()");
         });
     }
 }

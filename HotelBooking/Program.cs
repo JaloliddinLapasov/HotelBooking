@@ -1,3 +1,4 @@
+using System.Globalization;
 using HotelBooking.Api;
 using HotelBooking.Notifications;
 using HotelBooking.Notifications.Internal;
@@ -111,6 +112,20 @@ async Task RunApiAsync(string[] commandLineArgs)
         throw new InvalidOperationException("HOTEL_SLOW_STEP must be a non-negative integer.");
     }
 
+    var emailSecondsValue = Environment.GetEnvironmentVariable("HOTEL_EMAIL_SECONDS") ?? "0";
+    if (!double.TryParse(emailSecondsValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var emailSeconds) ||
+        !double.IsFinite(emailSeconds) ||
+        emailSeconds is < 0 or > 60)
+    {
+        throw new InvalidOperationException("HOTEL_EMAIL_SECONDS must be a number from 0 to 60.");
+    }
+
+    var queueCapacityValue = Environment.GetEnvironmentVariable("HOTEL_NOTIFICATION_QUEUE_CAPACITY") ?? "100";
+    if (!int.TryParse(queueCapacityValue, out var queueCapacity) || queueCapacity is < 1 or > 100000)
+    {
+        throw new InvalidOperationException("HOTEL_NOTIFICATION_QUEUE_CAPACITY must be a whole number from 1 to 100000.");
+    }
+
     var appPortValue = Environment.GetEnvironmentVariable("HOTEL_PORT") ?? "5080";
     if (!int.TryParse(appPortValue, out var appPort) || appPort is < 1 or > 65535)
     {
@@ -123,6 +138,7 @@ async Task RunApiAsync(string[] commandLineArgs)
     builder.Services.AddSingleton<IConnectionMultiplexer>(
         _ => ConnectionMultiplexer.Connect(redisConnectionString));
     builder.Services.AddSingleton<AvailabilityStats>();
+    builder.Services.AddSingleton<NotificationQueueStats>();
     builder.Services.AddSingleton<IAvailabilityCache>(services => new RedisAvailabilityCache(
         services.GetRequiredService<IConnectionMultiplexer>().GetDatabase(),
         services.GetRequiredService<AvailabilityStats>(),
@@ -132,12 +148,24 @@ async Task RunApiAsync(string[] commandLineArgs)
     builder.Services.AddScoped<IReservationStore>(services => new CountingReservationStore(
         services.GetRequiredService<PostgresReservationStore>(),
         services.GetRequiredService<AvailabilityStats>()));
-    builder.Services.AddScoped<INotificationSender, EmailNotificationSender>();
+    builder.Services.AddScoped<PostgresIdempotencyStore>();
+    builder.Services.AddSingleton<EmailNotificationSender>(_ => new EmailNotificationSender(emailSeconds));
+    builder.Services.AddSingleton<QueuedNotificationSender>(services => new QueuedNotificationSender(
+        services.GetRequiredService<EmailNotificationSender>(),
+        services.GetRequiredService<NotificationQueueStats>(),
+        services.GetRequiredService<ILogger<QueuedNotificationSender>>(),
+        queueCapacity));
+    builder.Services.AddSingleton<INotificationSender>(services =>
+        services.GetRequiredService<QueuedNotificationSender>());
+    builder.Services.AddHostedService(services =>
+        services.GetRequiredService<QueuedNotificationSender>());
     builder.Services.AddScoped<IPaymentService, SimulatedPaymentService>();
     builder.Services.AddScoped<IBookingRequestScope>(services => new BookingRequestScope(
         services.GetRequiredService<IRoomCatalog>(),
         services.GetRequiredService<IReservationStore>(),
         services.GetRequiredService<INotificationSender>(),
+        services.GetRequiredService<ReservationsDbContext>(),
+        services.GetRequiredService<PostgresIdempotencyStore>(),
         slowStepMs));
 
     var app = builder.Build();

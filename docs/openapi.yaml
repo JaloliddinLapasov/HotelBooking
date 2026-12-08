@@ -9,10 +9,10 @@ paths:
   /stats:
     get:
       operationId: getProcessStats
-      summary: Process-local search and cache counters
+      summary: Process-local search, cache, and notification counters
       responses:
         "200":
-          description: Counters since this application process started.
+          description: Search, cache, and notification counters since this application process started.
           content:
             application/json:
               schema:
@@ -73,6 +73,14 @@ paths:
     post:
       operationId: reserveRoom
       summary: Book a room for a stay
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: false
+          description: Reuse the same key and request body to safely replay a successful booking. A key may be up to 200 characters.
+          schema:
+            type: string
+            maxLength: 200
       requestBody:
         required: true
         content:
@@ -99,6 +107,8 @@ paths:
         "400":
           $ref: "#/components/responses/Problem"
         "409":
+          $ref: "#/components/responses/Problem"
+        "422":
           $ref: "#/components/responses/Problem"
   /reservations/{id}:
     delete:
@@ -183,7 +193,7 @@ components:
       properties:
         title:
           type: string
-          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound]
+          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, IdempotencyKeyReused]
           description: Stable value clients compare.
         status:
           type: integer
@@ -192,7 +202,7 @@ components:
           description: Human-readable explanation.
     Stats:
       type: object
-      required: [searches, databaseQueries, cacheHits, cacheMisses]
+      required: [searches, databaseQueries, cacheHits, cacheMisses, notificationsAccepted, notificationsRejected, notificationsCompleted, notificationsQueued]
       properties:
         searches:
           type: integer
@@ -207,6 +217,22 @@ components:
         cacheMisses:
           type: integer
           format: int64
+        notificationsAccepted:
+          type: integer
+          format: int64
+          description: Confirmations accepted by the bounded queue.
+        notificationsRejected:
+          type: integer
+          format: int64
+          description: Confirmations rejected because the bounded queue was full.
+        notificationsCompleted:
+          type: integer
+          format: int64
+          description: Confirmations successfully delivered by the background worker.
+        notificationsQueued:
+          type: integer
+          format: int64
+          description: Confirmations waiting in the queue, excluding the in-flight delivery.
   responses:
     Problem:
       description: What went wrong, as problem details (RFC 9457).

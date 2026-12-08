@@ -134,6 +134,72 @@ public class HotelApiTests
     }
 
     [Fact]
+    public async Task Idempotency_key_replays_the_original_booking_without_sending_twice()
+    {
+        var state = new BookingState();
+        await using var app = await StartApp(state);
+        using var client = app.GetTestClient();
+        var request = new ReservationRequest("Maya", "maya@example.com", "R7", "2026-11-12", "2026-11-14");
+
+        using var first = await PostWithKey(client, request, "retry-1");
+        var firstBody = await first.Content.ReadAsStringAsync();
+        using var replay = await PostWithKey(client, request, "retry-1");
+        var replayBody = await replay.Content.ReadAsStringAsync();
+
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.Created, replay.StatusCode);
+        Assert.Equal(firstBody, replayBody);
+        Assert.Equal(1, state.Store.Count);
+        Assert.Equal(1, state.Notifications.Sent);
+    }
+
+    [Fact]
+    public async Task Reusing_an_idempotency_key_for_a_different_request_returns_422()
+    {
+        var state = new BookingState();
+        await using var app = await StartApp(state);
+        using var client = app.GetTestClient();
+        var request = new ReservationRequest("Maya", "maya@example.com", "R7", "2026-11-12", "2026-11-14");
+
+        using var first = await PostWithKey(client, request, "one-intent");
+        using var mismatch = await PostWithKey(
+            client,
+            request with { GuestName = "Omar" },
+            "one-intent");
+        var problem = await mismatch.Content.ReadFromJsonAsync<ProblemResponse>();
+
+        Assert.Equal(HttpStatusCode.Created, first.StatusCode);
+        Assert.Equal(HttpStatusCode.UnprocessableEntity, mismatch.StatusCode);
+        Assert.Equal("IdempotencyKeyReused", problem!.Title);
+        Assert.Equal(422, problem.Status);
+        Assert.Equal(1, state.Store.Count);
+        Assert.Equal(1, state.Notifications.Sent);
+    }
+
+    [Fact]
+    public async Task Concurrent_requests_with_the_same_idempotency_key_create_one_booking()
+    {
+        var state = new BookingState();
+        await using var app = await StartApp(state, slowStepMs: 100);
+        using var client = app.GetTestClient();
+        var request = new ReservationRequest("Maya", "maya@example.com", "R7", "2026-11-12", "2026-11-14");
+
+        var responses = await Task.WhenAll(
+            PostWithKey(client, request, "concurrent-retry"),
+            PostWithKey(client, request, "concurrent-retry"));
+        var bodies = await Task.WhenAll(responses.Select(response => response.Content.ReadAsStringAsync()));
+
+        Assert.All(responses, response => Assert.Equal(HttpStatusCode.Created, response.StatusCode));
+        Assert.Equal(bodies[0], bodies[1]);
+        Assert.Equal(1, state.Store.Count);
+        Assert.Equal(1, state.Notifications.Sent);
+        foreach (var response in responses)
+        {
+            response.Dispose();
+        }
+    }
+
+    [Fact]
     public async Task Booking_and_cancellation_invalidate_cached_availability()
     {
         var state = new BookingState();
@@ -201,6 +267,7 @@ public class HotelApiTests
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(stats);
+        builder.Services.AddSingleton<NotificationQueueStats>();
         builder.Services.AddSingleton<IAvailabilityCache>(_ => new InMemoryAvailabilityCache(stats));
         builder.Services.AddScoped<IBookingRequestScope>(
             _ => new InMemoryBookingRequestScope(state, stats, slowStepMs));
@@ -221,6 +288,8 @@ public class HotelApiTests
 
         public InMemoryReservationStore Store { get; } = new();
         public InMemoryNotificationSender Notifications { get; } = new();
+        public object IdempotencyGate { get; } = new();
+        public Dictionary<string, (string RequestHash, string ReservationId)> IdempotencyKeys { get; } = [];
     }
 
     private sealed class InMemoryBookingRequestScope(
@@ -234,6 +303,39 @@ public class HotelApiTests
             new CountingReservationStore(state.Store, stats),
             state.Notifications,
             slowStepMs);
+
+        public BookingExecution Reserve(
+            Guest guest,
+            Room room,
+            DateRange stay,
+            string? idempotencyKey,
+            string requestHash)
+        {
+            if (idempotencyKey is null)
+            {
+                return new BookingExecution(Bookings.Reserve(guest, room, stay));
+            }
+
+            lock (state.IdempotencyGate)
+            {
+                if (state.IdempotencyKeys.TryGetValue(idempotencyKey, out var stored))
+                {
+                    return string.Equals(stored.RequestHash, requestHash, StringComparison.Ordinal)
+                        ? new BookingExecution(new BookingResult("Accepted", stored.ReservationId), Replayed: true)
+                        : new BookingExecution(new BookingResult("IdempotencyKeyReused"));
+                }
+
+                var result = Bookings.Reserve(guest, room, stay, deferNotification: true);
+                if (result.Outcome == "Accepted" && result.ReservationId is not null)
+                {
+                    var reservationId = result.ReservationId;
+                    result = Bookings.SendConfirmation(result);
+                    state.IdempotencyKeys.Add(idempotencyKey, (requestHash, reservationId));
+                }
+
+                return new BookingExecution(result);
+            }
+        }
     }
 
     private sealed class InMemoryAvailabilityCache(AvailabilityStats stats) : IAvailabilityCache
@@ -262,7 +364,24 @@ public class HotelApiTests
 
     private sealed class InMemoryNotificationSender : INotificationSender
     {
-        public void SendConfirmation(Confirmation confirmation) { }
+        private int _sent;
+
+        public int Sent => Volatile.Read(ref _sent);
+
+        public void SendConfirmation(Confirmation confirmation) => Interlocked.Increment(ref _sent);
+    }
+
+    private static Task<HttpResponseMessage> PostWithKey(
+        HttpClient client,
+        ReservationRequest request,
+        string key)
+    {
+        var message = new HttpRequestMessage(HttpMethod.Post, "/reservations")
+        {
+            Content = JsonContent.Create(request)
+        };
+        message.Headers.Add("Idempotency-Key", key);
+        return client.SendAsync(message);
     }
 
     private sealed record ReservationRequest(
@@ -280,5 +399,13 @@ public class HotelApiTests
         string? Next);
     private sealed record ReservationResponse(string Id, string Status, bool NotificationFailed);
     private sealed record ProblemResponse(string Title, int Status, string Detail);
-    private sealed record StatsResponse(long Searches, long DatabaseQueries, long CacheHits, long CacheMisses);
+    private sealed record StatsResponse(
+        long Searches,
+        long DatabaseQueries,
+        long CacheHits,
+        long CacheMisses,
+        long NotificationsAccepted,
+        long NotificationsRejected,
+        long NotificationsCompleted,
+        long NotificationsQueued);
 }

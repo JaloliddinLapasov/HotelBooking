@@ -13,7 +13,7 @@ public class BookingService(
     public IReadOnlyList<Room> FindFreeRooms(DateRange stay) =>
         rooms.Where(room => !store.HasOverlap(room, stay)).ToList();
 
-    public BookingResult Reserve(Guest guest, Room room, DateRange stay)
+    public BookingResult Reserve(Guest guest, Room room, DateRange stay, bool deferNotification = false)
     {
         if (!stay.IsValid())
         {
@@ -37,6 +37,24 @@ public class BookingService(
             return new("Unavailable");
         }
 
+        var result = new BookingResult("Accepted", reservation.Id);
+        return deferNotification ? result : SendConfirmation(result, reservation);
+    }
+
+    public BookingResult SendConfirmation(BookingResult result)
+    {
+        if (result.Outcome != "Accepted" || result.ReservationId is null)
+        {
+            throw new ArgumentException("Only an accepted booking can send a confirmation.", nameof(result));
+        }
+
+        var reservation = store.Find(result.ReservationId)
+            ?? throw new InvalidOperationException($"Reservation {result.ReservationId} was not found.");
+        return SendConfirmation(result, reservation);
+    }
+
+    private BookingResult SendConfirmation(BookingResult result, Reservation reservation)
+    {
         try
         {
             notifications.SendConfirmation(new Confirmation(
@@ -45,13 +63,12 @@ public class BookingService(
                 reservation.Room.Number,
                 reservation.Stay.CheckIn,
                 reservation.Stay.CheckOut));
+            return result;
         }
         catch (NotificationDeliveryException)
         {
-            return new("Accepted", reservation.Id, NotificationFailed: true);
+            return result with { NotificationFailed = true };
         }
-
-        return new("Accepted", reservation.Id);
     }
 
     public Reservation? FindReservation(string reservationId) => store.Find(reservationId);

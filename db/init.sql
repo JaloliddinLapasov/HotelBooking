@@ -16,6 +16,13 @@ CREATE TABLE IF NOT EXISTS reservations (
     CHECK (check_out > check_in)
 );
 
+CREATE TABLE IF NOT EXISTS idempotency_keys (
+    key text PRIMARY KEY,
+    request_hash text NOT NULL,
+    reservation_id text,
+    created_at timestamptz NOT NULL DEFAULT now()
+);
+
 CREATE EXTENSION IF NOT EXISTS btree_gist;
 
 DO $$
