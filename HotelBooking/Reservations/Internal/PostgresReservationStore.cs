@@ -1,5 +1,6 @@
 using HotelBooking.Rooms;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 
 namespace HotelBooking.Reservations.Internal;
 
@@ -8,6 +9,9 @@ public sealed class PostgresReservationStore(
     IRoomCatalog roomCatalog) : IReservationStore
 {
     public int Count => context.Reservations.Count();
+
+    public string NextReservationId =>
+        $"R{context.Database.SqlQueryRaw<long>("SELECT nextval('reservation_id_seq') AS \"Value\"").Single()}";
 
     public bool HasOverlap(Room room, DateRange stay) =>
         context.Reservations.Any(reservation =>
@@ -18,8 +22,23 @@ public sealed class PostgresReservationStore(
 
     public void Save(Reservation reservation)
     {
-        context.Reservations.Add(ToRow(reservation));
-        context.SaveChanges();
+        var row = ToRow(reservation);
+        context.Reservations.Add(row);
+        try
+        {
+            context.SaveChanges();
+        }
+        catch (DbUpdateException exception)
+            when (exception.GetBaseException() is PostgresException
+            {
+                SqlState: PostgresErrorCodes.ExclusionViolation
+            })
+        {
+            context.Entry(row).State = EntityState.Detached;
+            throw new OverlapRejectedException(
+                "The room is already booked for part of this stay.",
+                exception);
+        }
     }
 
     public void Update(Reservation reservation)

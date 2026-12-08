@@ -26,7 +26,8 @@ These are estimates from assumptions, not measurements. P08 measures the running
 | Reservation storage | 20 × 365 × 600 bytes | 4.38 MB per year |
 | Bandwidth, peak | 3.33 × 2 KB; 0.17 × 2,000 KB | 6.67 KB/s search answers; 333 KB/s photos |
 
-## To measure later
+## P08 measured results
 
-- p95 of 1,000 searches for 12–14 November, target ≤ 1 second (P08).
-- Database queries per search (`GET /stats`) (P08).
+- The local 1,000-search run measured 13.742 ms p95 without cache and 5.250 ms with Redis (S1 target ≤ 1 second).
+- Reservation-store queries fell from 2,000 to 2 (`GET /stats`): one cache miss for the two seeded rooms, then 999 hits.
+- These are sequential local measurements, not a production load test. See [cache-experiment.md](cache-experiment.md) for reproduction details.

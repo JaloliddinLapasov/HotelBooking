@@ -13,8 +13,12 @@ public static class HotelApi
     {
         app.MapGet("/openapi.yaml", () => Results.Text(openApiYaml, "application/yaml"));
 
+        app.MapGet("/stats", (AvailabilityStats stats) => Results.Ok(stats.Snapshot()));
+
         app.MapGet("/rooms/availability", (
             HttpRequest request,
+            IAvailabilityCache cache,
+            AvailabilityStats stats,
             CancellationToken cancellationToken) =>
         {
             if (!TryReadStay(request.Query, out var stay))
@@ -30,10 +34,19 @@ public static class HotelApi
                 return Problem(400, "InvalidRequest", "limit must be a whole number from 1 to 100.");
             }
 
-            using var scope = scopeFactory.CreateScope();
-            var work = scope.ServiceProvider.GetRequiredService<IBookingRequestScope>();
+            stats.AddSearch();
+            var lookup = cache.Get(stay);
+            var availableRooms = lookup.Rooms;
+            if (availableRooms is null)
+            {
+                using var scope = scopeFactory.CreateScope();
+                var work = scope.ServiceProvider.GetRequiredService<IBookingRequestScope>();
+                availableRooms = work.Bookings.FindFreeRooms(stay);
+                cache.Set(stay, lookup.Version, availableRooms);
+            }
+
             var after = request.Query["after"].ToString();
-            var page = work.Bookings.FindFreeRooms(stay)
+            var page = availableRooms
                 .Where(room => string.IsNullOrEmpty(after) ||
                     string.Compare(room.Number, after, StringComparison.Ordinal) > 0)
                 .OrderBy(room => room.Number, StringComparer.Ordinal)
@@ -51,6 +64,7 @@ public static class HotelApi
 
         app.MapPost("/reservations", async (
             HttpRequest request,
+            IAvailabilityCache cache,
             CancellationToken cancellationToken) =>
         {
             if (!request.HasJsonContentType())
@@ -106,7 +120,7 @@ public static class HotelApi
             return result.Outcome switch
             {
                 "Accepted" => Results.Json(
-                    new ReservationResponse(result.ReservationId!, "Confirmed", result.NotificationFailed),
+                    InvalidateAndRespond(cache, result),
                     statusCode: StatusCodes.Status201Created),
                 "Unavailable" => Problem(409, "Unavailable", "The room is booked for at least one night of the stay."),
                 "InvalidDates" => Problem(400, "InvalidDates", "checkOut must be after checkIn."),
@@ -114,15 +128,27 @@ public static class HotelApi
             };
         });
 
-        app.MapDelete("/reservations/{id}", (string id) =>
+        app.MapDelete("/reservations/{id}", (string id, IAvailabilityCache cache) =>
         {
             using var scope = scopeFactory.CreateScope();
             var work = scope.ServiceProvider.GetRequiredService<IBookingRequestScope>();
 
-            return work.Bookings.Cancel(id)
-                ? Results.NoContent()
-                : Problem(404, "NotFound", $"There is no confirmed reservation with id {id}.");
+            if (!work.Bookings.Cancel(id))
+            {
+                return Problem(404, "NotFound", $"There is no confirmed reservation with id {id}.");
+            }
+
+            cache.Invalidate();
+            return Results.NoContent();
         });
+    }
+
+    private static ReservationResponse InvalidateAndRespond(
+        IAvailabilityCache cache,
+        BookingResult result)
+    {
+        cache.Invalidate();
+        return new ReservationResponse(result.ReservationId!, "Confirmed", result.NotificationFailed);
     }
 
     private static bool TryReadStay(IQueryCollection query, out DateRange stay)

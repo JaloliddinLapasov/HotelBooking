@@ -8,6 +8,7 @@ using HotelBooking.Reservations.Internal;
 using HotelBooking.Rooms;
 using HotelBooking.Rooms.Internal;
 using Microsoft.EntityFrameworkCore;
+using StackExchange.Redis;
 
 if (args.Contains("--demo"))
 {
@@ -97,20 +98,52 @@ async Task RunApiAsync(string[] commandLineArgs)
 
     var connectionString = Environment.GetEnvironmentVariable("HOTEL_DB_CONNECTION")
         ?? $"Host=localhost;Port={databasePort};Database=hotel;Username=hotel;Password=hotel";
+    var redisConnectionString = Environment.GetEnvironmentVariable("HOTEL_REDIS_CONNECTION") ?? "localhost:6379";
+    var cacheEnabledValue = Environment.GetEnvironmentVariable("HOTEL_AVAILABILITY_CACHE_ENABLED") ?? "true";
+    if (!bool.TryParse(cacheEnabledValue, out var cacheEnabled))
+    {
+        throw new InvalidOperationException("HOTEL_AVAILABILITY_CACHE_ENABLED must be true or false.");
+    }
+
+    var slowStepValue = Environment.GetEnvironmentVariable("HOTEL_SLOW_STEP") ?? "0";
+    if (!int.TryParse(slowStepValue, out var slowStepMs) || slowStepMs < 0)
+    {
+        throw new InvalidOperationException("HOTEL_SLOW_STEP must be a non-negative integer.");
+    }
+
+    var appPortValue = Environment.GetEnvironmentVariable("HOTEL_PORT") ?? "5080";
+    if (!int.TryParse(appPortValue, out var appPort) || appPort is < 1 or > 65535)
+    {
+        throw new InvalidOperationException("HOTEL_PORT must be a valid TCP port.");
+    }
 
     var builder = WebApplication.CreateBuilder(commandLineArgs);
     builder.Services.AddDbContext<RoomsDbContext>(options => options.UseNpgsql(connectionString));
     builder.Services.AddDbContext<ReservationsDbContext>(options => options.UseNpgsql(connectionString));
+    builder.Services.AddSingleton<IConnectionMultiplexer>(
+        _ => ConnectionMultiplexer.Connect(redisConnectionString));
+    builder.Services.AddSingleton<AvailabilityStats>();
+    builder.Services.AddSingleton<IAvailabilityCache>(services => new RedisAvailabilityCache(
+        services.GetRequiredService<IConnectionMultiplexer>().GetDatabase(),
+        services.GetRequiredService<AvailabilityStats>(),
+        cacheEnabled));
     builder.Services.AddScoped<IRoomCatalog, PostgresRoomCatalog>();
-    builder.Services.AddScoped<IReservationStore, PostgresReservationStore>();
+    builder.Services.AddScoped<PostgresReservationStore>();
+    builder.Services.AddScoped<IReservationStore>(services => new CountingReservationStore(
+        services.GetRequiredService<PostgresReservationStore>(),
+        services.GetRequiredService<AvailabilityStats>()));
     builder.Services.AddScoped<INotificationSender, EmailNotificationSender>();
     builder.Services.AddScoped<IPaymentService, SimulatedPaymentService>();
-    builder.Services.AddScoped<IBookingRequestScope, BookingRequestScope>();
+    builder.Services.AddScoped<IBookingRequestScope>(services => new BookingRequestScope(
+        services.GetRequiredService<IRoomCatalog>(),
+        services.GetRequiredService<IReservationStore>(),
+        services.GetRequiredService<INotificationSender>(),
+        slowStepMs));
 
     var app = builder.Build();
     var contract = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "openapi.yaml"));
     HotelApi.Map(app, app.Services.GetRequiredService<IServiceScopeFactory>(), contract);
-    await app.RunAsync("http://localhost:5080");
+    await app.RunAsync($"http://localhost:{appPort}");
 }
 
 public partial class Program { }

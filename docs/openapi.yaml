@@ -6,6 +6,17 @@ info:
 servers:
   - url: http://localhost:5080
 paths:
+  /stats:
+    get:
+      operationId: getProcessStats
+      summary: Process-local search and cache counters
+      responses:
+        "200":
+          description: Counters since this application process started.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Stats"
   /rooms/availability:
     get:
       operationId: findFreeRooms
@@ -179,6 +190,23 @@ components:
         detail:
           type: string
           description: Human-readable explanation.
+    Stats:
+      type: object
+      required: [searches, databaseQueries, cacheHits, cacheMisses]
+      properties:
+        searches:
+          type: integer
+          format: int64
+        databaseQueries:
+          type: integer
+          format: int64
+          description: Calls made through the reservation-store contract.
+        cacheHits:
+          type: integer
+          format: int64
+        cacheMisses:
+          type: integer
+          format: int64
   responses:
     Problem:
       description: What went wrong, as problem details (RFC 9457).

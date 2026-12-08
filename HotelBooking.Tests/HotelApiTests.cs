@@ -116,12 +116,94 @@ public class HotelApiTests
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 
-    private static async Task<WebApplication> StartApp()
+    [Fact]
+    public async Task Stats_count_searches_store_calls_and_cache_hits()
+    {
+        await using var app = await StartApp();
+        using var client = app.GetTestClient();
+        const string search = "/rooms/availability?checkIn=2026-11-12&checkOut=2026-11-14";
+
+        await client.GetAsync(search);
+        await client.GetAsync(search);
+        var stats = await client.GetFromJsonAsync<StatsResponse>("/stats");
+
+        Assert.Equal(2, stats!.Searches);
+        Assert.Equal(2, stats.DatabaseQueries);
+        Assert.Equal(1, stats.CacheMisses);
+        Assert.Equal(1, stats.CacheHits);
+    }
+
+    [Fact]
+    public async Task Booking_and_cancellation_invalidate_cached_availability()
     {
         var state = new BookingState();
+        await using var app = await StartApp(state);
+        using var client = app.GetTestClient();
+        const string search = "/rooms/availability?checkIn=2026-11-12&checkOut=2026-11-14";
+        var request = new ReservationRequest("Maya", "maya@example.com", "R7", "2026-11-12", "2026-11-14");
+
+        var before = await client.GetFromJsonAsync<AvailabilityResponse>(search);
+        var created = await client.PostAsJsonAsync("/reservations", request);
+        var afterBooking = await client.GetFromJsonAsync<AvailabilityResponse>(search);
+        var cancelled = await client.DeleteAsync("/reservations/R101");
+        var afterCancellation = await client.GetFromJsonAsync<AvailabilityResponse>(search);
+
+        Assert.Contains(before!.Rooms, room => room.Number == "R7");
+        Assert.Equal(HttpStatusCode.Created, created.StatusCode);
+        Assert.DoesNotContain(afterBooking!.Rooms, room => room.Number == "R7");
+        Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
+        Assert.Contains(afterCancellation!.Rooms, room => room.Number == "R7");
+    }
+
+    [Fact]
+    public async Task Simultaneous_booking_requests_create_only_one_confirmed_reservation()
+    {
+        var state = new BookingState();
+        await using var app = await StartApp(state, slowStepMs: 300);
+        using var client = app.GetTestClient();
+        var request = new ReservationRequest("Maya", "maya@example.com", "R7", "2026-11-12", "2026-11-14");
+        var otherRequest = request with { GuestName = "Omar", GuestEmail = "omar@example.com" };
+
+        var responses = await Task.WhenAll(
+            client.PostAsJsonAsync("/reservations", request),
+            client.PostAsJsonAsync("/reservations", otherRequest));
+
+        Assert.Equal(
+            [HttpStatusCode.Created, HttpStatusCode.Conflict],
+            responses.Select(response => response.StatusCode).OrderBy(status => (int)status));
+        Assert.Equal(
+            1,
+            state.Store.CountConfirmed(
+                state.Rooms[0],
+                new DateRange(new DateOnly(2026, 11, 12), new DateOnly(2026, 11, 14))));
+    }
+
+    [Fact]
+    public void In_memory_store_rejects_an_overlapping_save_without_a_precheck()
+    {
+        var state = new BookingState();
+        var stay = new DateRange(new DateOnly(2026, 11, 12), new DateOnly(2026, 11, 14));
+        state.Store.Save(new Reservation("R101", new Guest("Maya", "maya@example.com"), state.Rooms[0], stay));
+        var overlapping = new Reservation(
+            "R102",
+            new Guest("Omar", "omar@example.com"),
+            state.Rooms[0],
+            new DateRange(new DateOnly(2026, 11, 13), new DateOnly(2026, 11, 15)));
+
+        Assert.Throws<OverlapRejectedException>(() => state.Store.Save(overlapping));
+        Assert.Equal(1, state.Store.CountConfirmed(state.Rooms[0], stay));
+    }
+
+    private static async Task<WebApplication> StartApp(BookingState? state = null, int slowStepMs = 0)
+    {
+        state ??= new BookingState();
+        var stats = new AvailabilityStats();
         var builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
-        builder.Services.AddScoped<IBookingRequestScope>(_ => new InMemoryBookingRequestScope(state));
+        builder.Services.AddSingleton(stats);
+        builder.Services.AddSingleton<IAvailabilityCache>(_ => new InMemoryAvailabilityCache(stats));
+        builder.Services.AddScoped<IBookingRequestScope>(
+            _ => new InMemoryBookingRequestScope(state, stats, slowStepMs));
 
         var app = builder.Build();
         HotelApi.Map(app, app.Services.GetRequiredService<IServiceScopeFactory>(), "openapi: 3.1.0");
@@ -141,10 +223,41 @@ public class HotelApiTests
         public InMemoryNotificationSender Notifications { get; } = new();
     }
 
-    private sealed class InMemoryBookingRequestScope(BookingState state) : IBookingRequestScope
+    private sealed class InMemoryBookingRequestScope(
+        BookingState state,
+        AvailabilityStats stats,
+        int slowStepMs) : IBookingRequestScope
     {
         public IReadOnlyList<Room> Rooms => state.Rooms;
-        public BookingService Bookings => new(Rooms, state.Store, state.Notifications);
+        public BookingService Bookings => new(
+            Rooms,
+            new CountingReservationStore(state.Store, stats),
+            state.Notifications,
+            slowStepMs);
+    }
+
+    private sealed class InMemoryAvailabilityCache(AvailabilityStats stats) : IAvailabilityCache
+    {
+        private readonly Dictionary<(string Version, DateRange Stay), IReadOnlyList<Room>> _entries = [];
+        private int _version;
+
+        public AvailabilityCacheLookup Get(DateRange stay)
+        {
+            var version = _version.ToString();
+            if (_entries.TryGetValue((version, stay), out var rooms))
+            {
+                stats.AddCacheHit();
+                return new AvailabilityCacheLookup(version, rooms);
+            }
+
+            stats.AddCacheMiss();
+            return new AvailabilityCacheLookup(version, null);
+        }
+
+        public void Set(DateRange stay, string version, IReadOnlyList<Room> rooms) =>
+            _entries[(version, stay)] = rooms;
+
+        public void Invalidate() => _version++;
     }
 
     private sealed class InMemoryNotificationSender : INotificationSender
@@ -167,4 +280,5 @@ public class HotelApiTests
         string? Next);
     private sealed record ReservationResponse(string Id, string Status, bool NotificationFailed);
     private sealed record ProblemResponse(string Title, int Status, string Detail);
+    private sealed record StatsResponse(long Searches, long DatabaseQueries, long CacheHits, long CacheMisses);
 }

@@ -1,3 +1,4 @@
+using System.Threading;
 using HotelBooking.Notifications;
 using HotelBooking.Rooms;
 
@@ -26,8 +27,15 @@ public class BookingService(
 
         Thread.Sleep(slowStepMs);
 
-        var reservation = new Reservation($"R{101 + store.Count}", guest, room, stay);
-        store.Save(reservation);
+        var reservation = new Reservation(store.NextReservationId, guest, room, stay);
+        try
+        {
+            store.Save(reservation);
+        }
+        catch (OverlapRejectedException)
+        {
+            return new("Unavailable");
+        }
 
         try
         {

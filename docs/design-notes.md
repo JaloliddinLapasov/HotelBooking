@@ -59,3 +59,15 @@ The API contract is defined in [openapi.yaml](openapi.yaml) and served at `/open
 `docker-compose.yml` runs PostgreSQL 18 with a persistent volume. `HOTEL_DB_PORT` selects the local published port and must match the port used by the app. Booking validation stays in `BookingService`; HTTP errors map its outcomes to stable RFC 9457-style problem responses.
 
 The P07 API uses cursor pagination by textual room number, with a default page size of 20 and a maximum of 100. The capacity estimates in [capacity.md](capacity.md) are assumptions, not measured performance.
+
+# P08 design notes
+## Availability cache and measurement
+
+The API caches the complete free-room result by stay, using `availability:{version}:{checkIn}:{checkOut}` in Redis with a 30-second TTL. Pagination is applied after cache lookup. Every successful reservation or cancellation increments the shared version; late fills remain under their original version. Redis only serves availability reads: booking always checks and writes PostgreSQL. `/stats` reports process-local searches, reservation-store calls, cache hits, and misses; [cache-experiment.md](cache-experiment.md) records the reproducible baseline and cached measurements.
+
+# P09 design notes
+## Concurrent booking integrity
+
+The initial overlap check remains a fast user-facing refusal, but it is not the integrity boundary. `InMemoryReservationStore.Save` checks and inserts under one lock, while PostgreSQL enforces the same half-open date-range rule with a partial GiST exclusion constraint. The store maps only PostgreSQL exclusion violations to `OverlapRejectedException`; `BookingService` maps that rejection to `Unavailable` (HTTP 409). Database-generated reservation IDs remain unique across app instances.
+
+The race harness and its observed interleaving are in [interleaving.md](interleaving.md); the comparison of the four locking strategies is in [adr-003-booking-concurrency.md](adr-003-booking-concurrency.md).

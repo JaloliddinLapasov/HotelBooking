@@ -12,10 +12,11 @@ public sealed class BookingRequestScope : IBookingRequestScope
     public BookingRequestScope(
         IRoomCatalog roomCatalog,
         IReservationStore reservationStore,
-        INotificationSender notificationSender)
+        INotificationSender notificationSender,
+        int slowStepMs = 0)
     {
         Rooms = roomCatalog.All();
-        Bookings = new BookingService(Rooms, reservationStore, notificationSender);
+        Bookings = new BookingService(Rooms, reservationStore, notificationSender, slowStepMs);
     }
 
 }
