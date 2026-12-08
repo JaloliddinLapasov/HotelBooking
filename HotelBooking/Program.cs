@@ -1,25 +1,38 @@
-using HotelBooking;
+using HotelBooking.Api;
+using HotelBooking.Notifications;
+using HotelBooking.Notifications.Internal;
+using HotelBooking.Payments;
+using HotelBooking.Payments.Internal;
+using HotelBooking.Reservations;
+using HotelBooking.Reservations.Internal;
+using HotelBooking.Rooms;
+using HotelBooking.Rooms.Internal;
+using Microsoft.EntityFrameworkCore;
 
-var r7 = new Room("R7", "Standard");
-var r8 = new Room("R8", "Deluxe");
-var maya = new Guest("Maya", "maya@example.com");
-var omar = new Guest("Omar", "omar@example.com");
-var nora = new Guest("Nora", "nora@example.com");
-
-if (args.Contains("--race"))
+if (args.Contains("--demo"))
+{
+    RunDemo();
+}
+else if (args.Contains("--race"))
 {
     RunRace();
 }
 else
 {
-    RunDemo();
+    await RunApiAsync(args);
 }
 
 void RunDemo()
 {
+    var rooms = CreateRooms();
     var store = new InMemoryReservationStore();
     var email = new EmailNotificationSender();
-    var service = new BookingService([r7, r8], store, email);
+    var service = new BookingService(rooms, store, email);
+    var r7 = rooms[0];
+    var r8 = rooms[1];
+    var maya = new Guest("Maya", "maya@example.com");
+    var omar = new Guest("Omar", "omar@example.com");
+    var nora = new Guest("Nora", "nora@example.com");
 
     Console.WriteLine($"Free rooms 12-14 Nov: {Names(service.FindFreeRooms(Nov(12, 14)))}");
     Console.WriteLine($"Maya books R7 12-14 Nov: {service.Reserve(maya, r7, Nov(12, 14))}");
@@ -34,8 +47,12 @@ void RunDemo()
 
 void RunRace()
 {
+    var rooms = CreateRooms();
+    var r7 = rooms[0];
+    var maya = new Guest("Maya", "maya@example.com");
+    var omar = new Guest("Omar", "omar@example.com");
     var store = new InMemoryReservationStore();
-    var service = new BookingService([r7, r8], store, new EmailNotificationSender(), slowStepMs: 500);
+    var service = new BookingService(rooms, store, new EmailNotificationSender(), slowStepMs: 500);
     var stay = Nov(12, 14);
     BookingResult? mayaResult = null;
     BookingResult? omarResult = null;
@@ -62,3 +79,38 @@ DateRange Nov(int checkIn, int checkOut) =>
     new(new DateOnly(2026, 11, checkIn), new DateOnly(2026, 11, checkOut));
 
 string Names(IEnumerable<Room> rooms) => string.Join(", ", rooms.Select(room => room.Number));
+
+IReadOnlyList<Room> CreateRooms() =>
+    new InMemoryRoomCatalog(
+    [
+        new("R7", "Standard"),
+        new("R8", "Deluxe")
+    ]).All();
+
+async Task RunApiAsync(string[] commandLineArgs)
+{
+    var portValue = Environment.GetEnvironmentVariable("HOTEL_DB_PORT") ?? "5432";
+    if (!int.TryParse(portValue, out var databasePort) || databasePort is < 1 or > 65535)
+    {
+        throw new InvalidOperationException("HOTEL_DB_PORT must be a valid TCP port.");
+    }
+
+    var connectionString = Environment.GetEnvironmentVariable("HOTEL_DB_CONNECTION")
+        ?? $"Host=localhost;Port={databasePort};Database=hotel;Username=hotel;Password=hotel";
+
+    var builder = WebApplication.CreateBuilder(commandLineArgs);
+    builder.Services.AddDbContext<RoomsDbContext>(options => options.UseNpgsql(connectionString));
+    builder.Services.AddDbContext<ReservationsDbContext>(options => options.UseNpgsql(connectionString));
+    builder.Services.AddScoped<IRoomCatalog, PostgresRoomCatalog>();
+    builder.Services.AddScoped<IReservationStore, PostgresReservationStore>();
+    builder.Services.AddScoped<INotificationSender, EmailNotificationSender>();
+    builder.Services.AddScoped<IPaymentService, SimulatedPaymentService>();
+    builder.Services.AddScoped<IBookingRequestScope, BookingRequestScope>();
+
+    var app = builder.Build();
+    var contract = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "openapi.yaml"));
+    HotelApi.Map(app, app.Services.GetRequiredService<IServiceScopeFactory>(), contract);
+    await app.RunAsync("http://localhost:5080");
+}
+
+public partial class Program { }

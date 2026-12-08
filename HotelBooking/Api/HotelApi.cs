@@ -1,0 +1,170 @@
+using System.Globalization;
+using System.Text.Json;
+using HotelBooking.Reservations;
+using HotelBooking.Rooms;
+
+namespace HotelBooking.Api;
+
+public static class HotelApi
+{
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+
+    public static void Map(WebApplication app, IServiceScopeFactory scopeFactory, string openApiYaml)
+    {
+        app.MapGet("/openapi.yaml", () => Results.Text(openApiYaml, "application/yaml"));
+
+        app.MapGet("/rooms/availability", (
+            HttpRequest request,
+            CancellationToken cancellationToken) =>
+        {
+            if (!TryReadStay(request.Query, out var stay))
+            {
+                return Problem(400, "InvalidDates", "Supply valid checkIn and checkOut dates in YYYY-MM-DD format, with checkOut after checkIn.");
+            }
+
+            var limit = 20;
+            if (request.Query.TryGetValue("limit", out var limitText) &&
+                (!int.TryParse(limitText, NumberStyles.None, CultureInfo.InvariantCulture, out limit) ||
+                 limit is < 1 or > 100))
+            {
+                return Problem(400, "InvalidRequest", "limit must be a whole number from 1 to 100.");
+            }
+
+            using var scope = scopeFactory.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IBookingRequestScope>();
+            var after = request.Query["after"].ToString();
+            var page = work.Bookings.FindFreeRooms(stay)
+                .Where(room => string.IsNullOrEmpty(after) ||
+                    string.Compare(room.Number, after, StringComparison.Ordinal) > 0)
+                .OrderBy(room => room.Number, StringComparer.Ordinal)
+                .Take(limit + 1)
+                .ToList();
+            var hasNext = page.Count > limit;
+            var rooms = page.Take(limit).Select(room => new RoomResponse(room.Number, room.Type)).ToArray();
+
+            return Results.Ok(new AvailabilityResponse(
+                stay.CheckIn,
+                stay.CheckOut,
+                rooms,
+                hasNext ? rooms[^1].Number : null));
+        });
+
+        app.MapPost("/reservations", async (
+            HttpRequest request,
+            CancellationToken cancellationToken) =>
+        {
+            if (!request.HasJsonContentType())
+            {
+                return Problem(400, "InvalidRequest", "The request body must use application/json.");
+            }
+
+            ReservationRequest? body;
+            try
+            {
+                body = await request.ReadFromJsonAsync<ReservationRequest>(JsonOptions, cancellationToken);
+            }
+            catch (JsonException)
+            {
+                return Problem(400, "InvalidRequest", "The request body must be valid JSON with all required fields.");
+            }
+            catch (BadHttpRequestException)
+            {
+                return Problem(400, "InvalidRequest", "The request body must be valid JSON with all required fields.");
+            }
+
+            if (body is null ||
+                string.IsNullOrWhiteSpace(body.GuestName) ||
+                string.IsNullOrWhiteSpace(body.GuestEmail) ||
+                string.IsNullOrWhiteSpace(body.Room) ||
+                string.IsNullOrWhiteSpace(body.CheckIn) ||
+                string.IsNullOrWhiteSpace(body.CheckOut))
+            {
+                return Problem(400, "InvalidRequest", "guestName, guestEmail, room, checkIn, and checkOut are required.");
+            }
+
+            if (!TryReadDate(body.CheckIn, out var checkIn) ||
+                !TryReadDate(body.CheckOut, out var checkOut) ||
+                checkOut <= checkIn)
+            {
+                return Problem(400, "InvalidDates", "checkIn and checkOut must be valid dates, and checkOut must be after checkIn.");
+            }
+
+            using var scope = scopeFactory.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IBookingRequestScope>();
+            var room = work.Rooms.FirstOrDefault(item =>
+                string.Equals(item.Number, body.Room.Trim(), StringComparison.Ordinal));
+            if (room is null)
+            {
+                return Problem(400, "UnknownRoom", $"The hotel has no room with number {body.Room.Trim()}.");
+            }
+
+            var result = work.Bookings.Reserve(
+                new Guest(body.GuestName.Trim(), body.GuestEmail.Trim()),
+                room,
+                new DateRange(checkIn, checkOut));
+
+            return result.Outcome switch
+            {
+                "Accepted" => Results.Json(
+                    new ReservationResponse(result.ReservationId!, "Confirmed", result.NotificationFailed),
+                    statusCode: StatusCodes.Status201Created),
+                "Unavailable" => Problem(409, "Unavailable", "The room is booked for at least one night of the stay."),
+                "InvalidDates" => Problem(400, "InvalidDates", "checkOut must be after checkIn."),
+                _ => throw new InvalidOperationException($"Unexpected booking outcome: {result.Outcome}")
+            };
+        });
+
+        app.MapDelete("/reservations/{id}", (string id) =>
+        {
+            using var scope = scopeFactory.CreateScope();
+            var work = scope.ServiceProvider.GetRequiredService<IBookingRequestScope>();
+
+            return work.Bookings.Cancel(id)
+                ? Results.NoContent()
+                : Problem(404, "NotFound", $"There is no confirmed reservation with id {id}.");
+        });
+    }
+
+    private static bool TryReadStay(IQueryCollection query, out DateRange stay)
+    {
+        stay = default;
+        if (!TryReadDate(query["checkIn"], out var checkIn) ||
+            !TryReadDate(query["checkOut"], out var checkOut) ||
+            checkOut <= checkIn)
+        {
+            return false;
+        }
+
+        stay = new DateRange(checkIn, checkOut);
+        return true;
+    }
+
+    private static bool TryReadDate(string? value, out DateOnly date) =>
+        DateOnly.TryParseExact(
+            value,
+            "yyyy-MM-dd",
+            CultureInfo.InvariantCulture,
+            DateTimeStyles.None,
+            out date);
+
+    private static IResult Problem(int status, string title, string detail) =>
+        Results.Json(
+            new ProblemResponse(title, status, detail),
+            statusCode: status,
+            contentType: "application/problem+json");
+
+    private sealed record RoomResponse(string Number, string Type);
+    private sealed record AvailabilityResponse(
+        DateOnly CheckIn,
+        DateOnly CheckOut,
+        IReadOnlyList<RoomResponse> Rooms,
+        string? Next);
+    private sealed record ReservationRequest(
+        string? GuestName,
+        string? GuestEmail,
+        string? Room,
+        string? CheckIn,
+        string? CheckOut);
+    private sealed record ReservationResponse(string Id, string Status, bool NotificationFailed);
+    private sealed record ProblemResponse(string Title, int Status, string Detail);
+}

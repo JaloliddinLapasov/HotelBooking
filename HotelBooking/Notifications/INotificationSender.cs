@@ -1,7 +1,7 @@
-namespace HotelBooking;
+namespace HotelBooking.Notifications;
 
 public interface INotificationSender
 {
     /// <exception cref="NotificationDeliveryException">Confirmation delivery failed.</exception>
-    void SendConfirmation(Reservation reservation);
+    void SendConfirmation(Confirmation confirmation);
 }

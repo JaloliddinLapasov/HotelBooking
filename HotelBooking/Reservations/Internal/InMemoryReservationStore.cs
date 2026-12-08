@@ -1,4 +1,7 @@
-namespace HotelBooking;
+using HotelBooking.Reservations;
+using HotelBooking.Rooms;
+
+namespace HotelBooking.Reservations.Internal;
 
 public class InMemoryReservationStore : IReservationStore
 {
@@ -10,6 +13,10 @@ public class InMemoryReservationStore : IReservationStore
         _rows.Any(row => row.Blocks(room, stay));
 
     public void Save(Reservation reservation) => _rows.Add(reservation);
+
+    public void Update(Reservation reservation)
+    {
+    }
 
     public Reservation? Find(string id) =>
         _rows.FirstOrDefault(row => row.Id == id);

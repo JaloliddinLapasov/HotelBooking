@@ -1,4 +1,4 @@
-namespace HotelBooking;
+namespace HotelBooking.Reservations;
 
 public enum ReservationStatus
 {

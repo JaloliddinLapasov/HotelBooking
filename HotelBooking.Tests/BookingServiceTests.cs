@@ -1,4 +1,8 @@
-using HotelBooking;
+using HotelBooking.Notifications;
+using HotelBooking.Notifications.Internal;
+using HotelBooking.Reservations;
+using HotelBooking.Reservations.Internal;
+using HotelBooking.Rooms;
 
 namespace HotelBooking.Tests;
 
@@ -6,14 +10,14 @@ public class FakeNotificationSender(bool fail = false) : INotificationSender
 {
     public List<string> Sent { get; } = [];
 
-    public void SendConfirmation(Reservation reservation)
+    public void SendConfirmation(Confirmation confirmation)
     {
         if (fail)
         {
             throw new NotificationDeliveryException("The mail server is down.");
         }
 
-        Sent.Add(reservation.Id);
+        Sent.Add(confirmation.ReservationId);
     }
 }
 

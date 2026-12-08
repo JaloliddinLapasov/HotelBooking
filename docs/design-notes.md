@@ -41,3 +41,21 @@ The eight tests cover the six P03 behavior checks plus R6 notification failure a
 P05 is design-only; it does not change the P04 code. [quality-scenarios.md](quality-scenarios.md) makes six quality goals measurable. [contexts.md](contexts.md) defines the hotel vocabulary, the Rooms, Reservations, Payments, and Notifications contexts, their eight rule owners, and the contracts between them. The **Context map** page in `diagrams.drawio` visualizes the three context boundaries.
 
 The Reservations context owns booking and reservation status. Notifications owns message status and receives a `ReservationConfirmed` announcement only after a booking is saved. Therefore a delivery failure cannot change or cancel a reservation.
+
+# P06 design notes
+## Modular monolith
+
+The P06 refactor places each P05 context in a module namespace and folder. Public contracts stay at the module root and adapters live under `Internal`. `Reservations` accepts the public Rooms and Notifications contracts; the notification message is a `Confirmation` value, not a `Reservation`, so the dependency does not point back into Reservations. Program wiring chooses the in-memory implementations. Architecture tests reject module dependencies on another module's internal namespace.
+
+Payments has its own `IPaymentService` and `PaymentStatus` contract with a simulated implementation: a positive amount is Paid; zero or a negative amount is Declined. Booking does not call it yet; the booking saga uses it in P17.
+
+See [adr-001-modular-monolith.md](adr-001-modular-monolith.md) and the **Modules** page in `diagrams.drawio`.
+
+# P07 design notes
+## HTTP API and PostgreSQL
+
+The API contract is defined in [openapi.yaml](openapi.yaml) and served at `/openapi.yaml`. The HTTP layer is outside the four modules and calls Reservations through a request-scoped unit of work. Room and reservation EF Core contexts and PostgreSQL tables are owned by their respective modules; `db/init.sql` creates the tables and seeds R7 and R8 without a cross-module foreign key.
+
+`docker-compose.yml` runs PostgreSQL 18 with a persistent volume. `HOTEL_DB_PORT` selects the local published port and must match the port used by the app. Booking validation stays in `BookingService`; HTTP errors map its outcomes to stable RFC 9457-style problem responses.
+
+The P07 API uses cursor pagination by textual room number, with a default page size of 20 and a maximum of 100. The capacity estimates in [capacity.md](capacity.md) are assumptions, not measured performance.

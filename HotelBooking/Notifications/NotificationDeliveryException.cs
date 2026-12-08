@@ -1,4 +1,4 @@
-namespace HotelBooking;
+namespace HotelBooking.Notifications;
 
 public sealed class NotificationDeliveryException : Exception
 {

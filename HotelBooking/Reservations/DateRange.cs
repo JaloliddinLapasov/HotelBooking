@@ -1,4 +1,4 @@
-namespace HotelBooking;
+namespace HotelBooking.Reservations;
 
 public readonly record struct DateRange(DateOnly CheckIn, DateOnly CheckOut)
 {

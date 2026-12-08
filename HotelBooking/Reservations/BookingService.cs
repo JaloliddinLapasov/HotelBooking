@@ -1,4 +1,7 @@
-namespace HotelBooking;
+using HotelBooking.Notifications;
+using HotelBooking.Rooms;
+
+namespace HotelBooking.Reservations;
 
 public class BookingService(
     IReadOnlyList<Room> rooms,
@@ -28,7 +31,12 @@ public class BookingService(
 
         try
         {
-            notifications.SendConfirmation(reservation);
+            notifications.SendConfirmation(new Confirmation(
+                reservation.Id,
+                reservation.Guest.Email,
+                reservation.Room.Number,
+                reservation.Stay.CheckIn,
+                reservation.Stay.CheckOut));
         }
         catch (NotificationDeliveryException)
         {
@@ -40,5 +48,15 @@ public class BookingService(
 
     public Reservation? FindReservation(string reservationId) => store.Find(reservationId);
 
-    public bool Cancel(string reservationId) => store.Find(reservationId)?.Cancel() ?? false;
+    public bool Cancel(string reservationId)
+    {
+        var reservation = store.Find(reservationId);
+        if (reservation is null || !reservation.Cancel())
+        {
+            return false;
+        }
+
+        store.Update(reservation);
+        return true;
+    }
 }

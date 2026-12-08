@@ -1,4 +1,4 @@
-namespace HotelBooking;
+namespace HotelBooking.Reservations;
 
 public record BookingResult(string Outcome, string? ReservationId = null, bool NotificationFailed = false)
 {
