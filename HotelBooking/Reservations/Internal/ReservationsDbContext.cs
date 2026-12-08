@@ -14,7 +14,7 @@ public sealed class ReservationsDbContext(DbContextOptions<ReservationsDbContext
         {
             entity.ToTable("reservations", table =>
             {
-                table.HasCheckConstraint("reservations_status_check", "status IN ('Confirmed', 'Cancelled')");
+                table.HasCheckConstraint("reservations_status_check", "status IN ('Pending', 'Confirmed', 'Cancelled')");
                 table.HasCheckConstraint("reservations_dates_check", "check_out > check_in");
             });
             entity.HasKey(reservation => reservation.Id);
@@ -25,6 +25,8 @@ public sealed class ReservationsDbContext(DbContextOptions<ReservationsDbContext
             entity.Property(reservation => reservation.CheckIn).HasColumnName("check_in");
             entity.Property(reservation => reservation.CheckOut).HasColumnName("check_out");
             entity.Property(reservation => reservation.Status).HasColumnName("status").IsRequired();
+            entity.Property(reservation => reservation.SpecialRequest).HasColumnName("special_request");
+            entity.Property(reservation => reservation.Version).HasColumnName("version").IsRequired();
         });
 
         modelBuilder.Entity<IdempotencyKeyRow>(entity =>

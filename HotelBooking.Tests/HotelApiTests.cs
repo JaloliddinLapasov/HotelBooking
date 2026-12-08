@@ -48,6 +48,8 @@ public class HotelApiTests
         Assert.Equal("R101", response!.Id);
         Assert.Equal("Confirmed", response.Status);
         Assert.False(response.NotificationFailed);
+        Assert.Contains("Max-Age=5", created.Headers.GetValues("Set-Cookie").Single(), StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("httponly", created.Headers.GetValues("Set-Cookie").Single(), StringComparison.OrdinalIgnoreCase);
         Assert.Equal(HttpStatusCode.Conflict, conflict.StatusCode);
         Assert.Equal("application/problem+json", conflict.Content.Headers.ContentType!.MediaType);
         var problem = await conflict.Content.ReadFromJsonAsync<ProblemResponse>();
@@ -114,6 +116,101 @@ public class HotelApiTests
         Assert.Equal(HttpStatusCode.NoContent, cancelled.StatusCode);
         Assert.Contains(availability!.Rooms, room => room.Number == "R7");
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    [Fact]
+    public async Task Reservation_reads_use_replica_by_default_and_primary_after_a_write_cookie()
+    {
+        var state = new BookingState();
+        await using var app = await StartApp(state);
+        using var client = app.GetTestClient();
+        var request = new ReservationRequest("Maya", "maya@example.com", "R7", "2026-11-12", "2026-11-14");
+        using var created = await client.PostAsJsonAsync("/reservations", request);
+        var setCookie = Assert.Single(created.Headers.GetValues("Set-Cookie"));
+        var cookie = setCookie.Split(';', 2)[0];
+        using var pinnedRead = new HttpRequestMessage(HttpMethod.Get, "/reservations/R101");
+        pinnedRead.Headers.Add("Cookie", cookie);
+
+        using var primaryResponse = await client.SendAsync(pinnedRead);
+        using var replicaRead = new HttpRequestMessage(HttpMethod.Get, "/reservations/R101");
+        using var replicaResponse = await client.SendAsync(replicaRead);
+
+        Assert.Equal(HttpStatusCode.OK, primaryResponse.StatusCode);
+        Assert.Equal("primary", primaryResponse.Headers.GetValues("hotel-read-from").Single());
+        Assert.Equal(HttpStatusCode.NotFound, replicaResponse.StatusCode);
+        Assert.Equal("replica", replicaResponse.Headers.GetValues("hotel-read-from").Single());
+        Assert.Equal(2, state.Reader.Reads.Count);
+        Assert.Equal([true, false], state.Reader.Reads);
+    }
+
+    [Fact]
+    public async Task Reservation_reads_fall_back_to_primary_when_the_replica_is_unavailable()
+    {
+        var state = new BookingState();
+        await using var app = await StartApp(state);
+        using var client = app.GetTestClient();
+        var request = new ReservationRequest("Maya", "maya@example.com", "R7", "2026-11-12", "2026-11-14");
+        using var created = await client.PostAsJsonAsync("/reservations", request);
+        state.Reader.FailReplicaReads = true;
+
+        using var response = await client.GetAsync("/reservations/R101");
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal("primary", response.Headers.GetValues("hotel-read-from").Single());
+        Assert.Equal([false, true], state.Reader.Reads);
+    }
+
+    [Fact]
+    public async Task Special_request_updates_advance_the_version_and_reject_a_stale_writer()
+    {
+        var state = new BookingState();
+        await using var app = await StartApp(state);
+        using var client = app.GetTestClient();
+        await client.PostAsJsonAsync(
+            "/reservations",
+            new ReservationRequest("Maya", "maya@example.com", "R7", "2026-11-12", "2026-11-14"));
+
+        using var updated = await client.PutAsJsonAsync(
+            "/reservations/R101/special-request",
+            new { specialRequest = "quiet room", version = new Dictionary<string, int>() });
+        var body = await updated.Content.ReadFromJsonAsync<SpecialRequestResponse>();
+        using var stale = await client.PutAsJsonAsync(
+            "/reservations/R101/special-request",
+            new { specialRequest = "near elevator", version = new Dictionary<string, int>() });
+        var conflict = await stale.Content.ReadFromJsonAsync<SpecialRequestConflictResponse>();
+        using var missing = await client.PutAsJsonAsync(
+            "/reservations/R999/special-request",
+            new { specialRequest = "quiet room", version = new Dictionary<string, int>() });
+        var cookie = updated.Headers.GetValues("Set-Cookie").Single().Split(';', 2)[0];
+        using var readRequest = new HttpRequestMessage(HttpMethod.Get, "/reservations/R101");
+        readRequest.Headers.Add("Cookie", cookie);
+        using var read = await client.SendAsync(readRequest);
+        var reservation = await read.Content.ReadFromJsonAsync<ReservationReadModel>();
+
+        Assert.Equal(HttpStatusCode.OK, updated.StatusCode);
+        Assert.Equal(1, body!.Version["test-node"]);
+        Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+        Assert.Equal("VersionConflict", conflict!.Title);
+        Assert.Equal("quiet room", conflict.SpecialRequest);
+        Assert.Equal("quiet room", reservation!.SpecialRequest);
+        Assert.Equal(1, reservation.Version!["test-node"]);
+    }
+
+    [Fact]
+    public async Task Availability_cache_misses_use_the_replica_and_cache_hits_have_no_database_header()
+    {
+        var state = new BookingState();
+        await using var app = await StartApp(state);
+        using var client = app.GetTestClient();
+        const string search = "/rooms/availability?checkIn=2026-11-12&checkOut=2026-11-14";
+
+        using var miss = await client.GetAsync(search);
+        using var hit = await client.GetAsync(search);
+
+        Assert.Equal("replica", miss.Headers.GetValues("hotel-read-from").Single());
+        Assert.False(hit.Headers.Contains("hotel-read-from"));
+        Assert.Equal([false], state.Reader.Reads);
     }
 
     [Fact]
@@ -268,7 +365,12 @@ public class HotelApiTests
         builder.WebHost.UseTestServer();
         builder.Services.AddSingleton(stats);
         builder.Services.AddSingleton<NotificationQueueStats>();
+        builder.Services.AddSingleton(new ReadYourWritesPolicy(TimeProvider.System, TimeSpan.FromSeconds(5)));
+        state.Reader.Stats = stats;
+        builder.Services.AddSingleton<IReservationReader>(state.Reader);
         builder.Services.AddSingleton<IAvailabilityCache>(_ => new InMemoryAvailabilityCache(stats));
+        builder.Services.AddScoped<ISpecialRequestStore>(
+            _ => new InMemorySpecialRequestStore(state.Store, "test-node"));
         builder.Services.AddScoped<IBookingRequestScope>(
             _ => new InMemoryBookingRequestScope(state, stats, slowStepMs));
 
@@ -280,6 +382,8 @@ public class HotelApiTests
 
     private sealed class BookingState
     {
+        public BookingState() => Reader = new InMemoryReservationReader(this);
+
         public IReadOnlyList<Room> Rooms { get; } =
         [
             new Room("R7", "Standard"),
@@ -288,9 +392,116 @@ public class HotelApiTests
 
         public InMemoryReservationStore Store { get; } = new();
         public InMemoryNotificationSender Notifications { get; } = new();
+        public InMemoryReservationReader Reader { get; }
         public object IdempotencyGate { get; } = new();
         public Dictionary<string, (string RequestHash, string ReservationId)> IdempotencyKeys { get; } = [];
     }
+
+    private sealed class InMemoryReservationReader(BookingState state) : IReservationReader
+    {
+        public List<bool> Reads { get; } = [];
+        public bool FailReplicaReads { get; set; }
+        public AvailabilityStats? Stats { get; set; }
+
+        public ReservationReadModel? Find(string id, bool readFromPrimary)
+        {
+            Reads.Add(readFromPrimary);
+            if (!readFromPrimary && FailReplicaReads)
+            {
+                throw new TimeoutException("The replica is unavailable.");
+            }
+
+            if (!readFromPrimary)
+            {
+                return null;
+            }
+
+            var reservation = state.Store.Find(id);
+            return reservation is null
+                ? null
+                : new ReservationReadModel(
+                    reservation.Id,
+                    reservation.Guest.Name,
+                    reservation.Guest.Email,
+                    reservation.Room.Number,
+                    reservation.Stay.CheckIn,
+                    reservation.Stay.CheckOut,
+                    reservation.Status.ToString(),
+                    reservation.SpecialRequest,
+                    reservation.Version);
+        }
+
+        public IReadOnlyList<Room> FindFreeRooms(DateRange stay, bool readFromPrimary)
+        {
+            Reads.Add(readFromPrimary);
+            if (!readFromPrimary && FailReplicaReads)
+            {
+                throw new TimeoutException("The replica is unavailable.");
+            }
+
+            var available = new List<Room>();
+            foreach (var room in state.Rooms)
+            {
+                Stats?.AddDatabaseQuery();
+                if (!state.Store.HasOverlap(room, stay))
+                {
+                    available.Add(room);
+                }
+            }
+
+            return available;
+        }
+    }
+
+    private sealed class InMemorySpecialRequestStore(
+        IReservationStore reservations,
+        string machine) : ISpecialRequestStore
+    {
+        public SpecialRequestUpdateResult Update(
+            string reservationId,
+            string specialRequest,
+            IReadOnlyDictionary<string, int> version)
+        {
+            var reservation = reservations.Find(reservationId);
+            if (reservation is null)
+            {
+                return new SpecialRequestUpdateResult(
+                    false,
+                    false,
+                    null,
+                    new Dictionary<string, int>());
+            }
+
+            var relation = VersionVector.Compare(version, reservation.Version);
+            if (relation is VersionVectorRelation.IsDominated or VersionVectorRelation.Concurrent)
+            {
+                return new SpecialRequestUpdateResult(
+                    true,
+                    true,
+                    reservation.SpecialRequest,
+                    reservation.Version);
+            }
+
+            var updatedVersion = VersionVector.Increment(version, machine);
+            reservation.SetSpecialRequest(specialRequest, updatedVersion);
+            return new SpecialRequestUpdateResult(
+                true,
+                false,
+                specialRequest,
+                updatedVersion);
+        }
+    }
+
+    private sealed record SpecialRequestResponse(
+        string? SpecialRequest,
+        Dictionary<string, int> Version);
+
+    private sealed record SpecialRequestConflictResponse(
+        string Title,
+        int Status,
+        string Detail,
+        string? SpecialRequest,
+        Dictionary<string, int> Version);
 
     private sealed class InMemoryBookingRequestScope(
         BookingState state,

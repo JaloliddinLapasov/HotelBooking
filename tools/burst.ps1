@@ -15,10 +15,12 @@ $startDay = [DateTime]::new(2040, 1, 1).AddDays((Get-Random -Minimum 0 -Maximum 
 for ($index = 0; $index -lt $Count; $index++) {
     $checkIn = $startDay.AddDays($index * 2).ToString('yyyy-MM-dd')
     $checkOut = $startDay.AddDays($index * 2 + 2).ToString('yyyy-MM-dd')
+    $room = if (($index % 2) -eq 0) { 'R7' } else { 'R8' }
+    $guestNumber = [int][Math]::Floor($index / 2) + 1
     $body = @{
         guestName = "Burst guest $index"
-        guestEmail = "burst-$index@example.com"
-        room = 'R7'
+        guestEmail = "guest${guestNumber}${room}@example.com"
+        room = $room
         checkIn = $checkIn
         checkOut = $checkOut
     } | ConvertTo-Json -Compress

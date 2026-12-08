@@ -37,3 +37,9 @@ The notification queue is bounded (default capacity 100) and has one worker. A w
 - The local 1,000-search run measured 13.742 ms p95 without cache and 5.250 ms with Redis (S1 target ≤ 1 second).
 - Reservation-store queries fell from 2,000 to 2 (`GET /stats`): one cache miss for the two seeded rooms, then 999 hits.
 - These are sequential local measurements, not a production load test. See [cache-experiment.md](cache-experiment.md) for reproduction details.
+
+## P12 operational footprint
+
+The P12 Compose topology adds a physical PostgreSQL replica, a separate payments database, and a durable Redis Streams broker. These services add independent storage and recovery responsibilities; the estimates above do not include their CPU, network, WAL, or operational overhead. The local three-burst replica replay observation is in [replica-lag.md](replica-lag.md); it is a reproducible smoke measurement, not a capacity guarantee.
+
+The default saga retries persisted incomplete steps and uses idempotent charge/refund IDs. The optional P12b two-phase workflow additionally requires prepared-transaction slots and a recovery worker. See [two-phase-cost.md](two-phase-cost.md) for protocol operation counts rather than unsupported throughput estimates.

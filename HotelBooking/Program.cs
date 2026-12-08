@@ -1,5 +1,6 @@
 using System.Globalization;
 using HotelBooking.Api;
+using HotelBooking.Api.Internal;
 using HotelBooking.Notifications;
 using HotelBooking.Notifications.Internal;
 using HotelBooking.Payments;
@@ -9,6 +10,7 @@ using HotelBooking.Reservations.Internal;
 using HotelBooking.Rooms;
 using HotelBooking.Rooms.Internal;
 using Microsoft.EntityFrameworkCore;
+using Npgsql;
 using StackExchange.Redis;
 
 if (args.Contains("--demo"))
@@ -99,7 +101,38 @@ async Task RunApiAsync(string[] commandLineArgs)
 
     var connectionString = Environment.GetEnvironmentVariable("HOTEL_DB_CONNECTION")
         ?? $"Host=localhost;Port={databasePort};Database=hotel;Username=hotel;Password=hotel";
+    var backgroundConnectionString = new NpgsqlConnectionStringBuilder(connectionString)
+    {
+        Pooling = false,
+        Timeout = 2,
+        CommandTimeout = 2
+    }.ConnectionString;
+    var replicaPortValue = Environment.GetEnvironmentVariable("HOTEL_REPLICA_PORT") ?? "5433";
+    if (!int.TryParse(replicaPortValue, out var replicaPort) || replicaPort is < 1 or > 65535)
+    {
+        throw new InvalidOperationException("HOTEL_REPLICA_PORT must be a valid TCP port.");
+    }
+
+    var replicaConnectionString = Environment.GetEnvironmentVariable("HOTEL_REPLICA_CONNECTION")
+        ?? $"Host=localhost;Port={replicaPort};Database=hotel;Username=hotel;Password=hotel";
+    var paymentsPortValue = Environment.GetEnvironmentVariable("HOTEL_PAYMENTS_PORT") ?? "5434";
+    if (!int.TryParse(paymentsPortValue, out var paymentsPort) || paymentsPort is < 1 or > 65535)
+    {
+        throw new InvalidOperationException("HOTEL_PAYMENTS_PORT must be a valid TCP port.");
+    }
+
+    var paymentsConnectionString = Environment.GetEnvironmentVariable("HOTEL_PAYMENTS_CONNECTION")
+        ?? $"Host=localhost;Port={paymentsPort};Database=payments;Username=hotel;Password=hotel";
+    var crashAfterChargeOnce = Environment.GetEnvironmentVariable("HOTEL_CRASH_AFTER_CHARGE") == "1";
+    var readYourWritesSecondsValue = Environment.GetEnvironmentVariable("HOTEL_READ_YOUR_WRITES_SECONDS") ?? "5";
+    if (!double.TryParse(readYourWritesSecondsValue, NumberStyles.Float, CultureInfo.InvariantCulture, out var readYourWritesSeconds) ||
+        !double.IsFinite(readYourWritesSeconds) ||
+        readYourWritesSeconds is < 0 or > 3600)
+    {
+        throw new InvalidOperationException("HOTEL_READ_YOUR_WRITES_SECONDS must be a number from 0 to 3600.");
+    }
     var redisConnectionString = Environment.GetEnvironmentVariable("HOTEL_REDIS_CONNECTION") ?? "localhost:6379";
+    var brokerConnectionString = Environment.GetEnvironmentVariable("HOTEL_BROKER_CONNECTION") ?? "localhost:6380";
     var cacheEnabledValue = Environment.GetEnvironmentVariable("HOTEL_AVAILABILITY_CACHE_ENABLED") ?? "true";
     if (!bool.TryParse(cacheEnabledValue, out var cacheEnabled))
     {
@@ -120,10 +153,17 @@ async Task RunApiAsync(string[] commandLineArgs)
         throw new InvalidOperationException("HOTEL_EMAIL_SECONDS must be a number from 0 to 60.");
     }
 
-    var queueCapacityValue = Environment.GetEnvironmentVariable("HOTEL_NOTIFICATION_QUEUE_CAPACITY") ?? "100";
-    if (!int.TryParse(queueCapacityValue, out var queueCapacity) || queueCapacity is < 1 or > 100000)
+    var crashBeforeMarkOnce = Environment.GetEnvironmentVariable("HOTEL_CRASH_BEFORE_MARK") == "1";
+    var bookingWorkflow = Environment.GetEnvironmentVariable("HOTEL_BOOKING_WORKFLOW") ?? "saga";
+    if (bookingWorkflow is not ("saga" or "two-phase"))
     {
-        throw new InvalidOperationException("HOTEL_NOTIFICATION_QUEUE_CAPACITY must be a whole number from 1 to 100000.");
+        throw new InvalidOperationException("HOTEL_BOOKING_WORKFLOW must be 'saga' or 'two-phase'.");
+    }
+
+    var nodeId = Environment.GetEnvironmentVariable("HOTEL_NODE_ID") ?? "hotel";
+    if (string.IsNullOrWhiteSpace(nodeId) || nodeId.Length > 64)
+    {
+        throw new InvalidOperationException("HOTEL_NODE_ID must contain 1 to 64 characters.");
     }
 
     var appPortValue = Environment.GetEnvironmentVariable("HOTEL_PORT") ?? "5080";
@@ -139,6 +179,9 @@ async Task RunApiAsync(string[] commandLineArgs)
         _ => ConnectionMultiplexer.Connect(redisConnectionString));
     builder.Services.AddSingleton<AvailabilityStats>();
     builder.Services.AddSingleton<NotificationQueueStats>();
+    builder.Services.AddSingleton(new ReadYourWritesPolicy(
+        TimeProvider.System,
+        TimeSpan.FromSeconds(readYourWritesSeconds)));
     builder.Services.AddSingleton<IAvailabilityCache>(services => new RedisAvailabilityCache(
         services.GetRequiredService<IConnectionMultiplexer>().GetDatabase(),
         services.GetRequiredService<AvailabilityStats>(),
@@ -148,24 +191,62 @@ async Task RunApiAsync(string[] commandLineArgs)
     builder.Services.AddScoped<IReservationStore>(services => new CountingReservationStore(
         services.GetRequiredService<PostgresReservationStore>(),
         services.GetRequiredService<AvailabilityStats>()));
-    builder.Services.AddScoped<PostgresIdempotencyStore>();
+    builder.Services.AddSingleton<IDecisionLog>(services => new PostgresDecisionLog(
+        connectionString,
+        services.GetRequiredService<ILogger<PostgresDecisionLog>>()));
+    builder.Services.AddScoped<PostgresBookingCoordinator>(services => new PostgresBookingCoordinator(
+        connectionString,
+        paymentsConnectionString,
+        services.GetRequiredService<IDecisionLog>(),
+        services.GetRequiredService<ILogger<PostgresBookingCoordinator>>(),
+        slowStepMs));
+    builder.Services.AddSingleton<ICardCompany>(services => new PostgresCardCompany(
+        paymentsConnectionString,
+        services.GetRequiredService<ILogger<PostgresCardCompany>>()));
+    builder.Services.AddSingleton<PostgresBookingSagaCoordinator>(services => new PostgresBookingSagaCoordinator(
+        connectionString,
+        services.GetRequiredService<ICardCompany>(),
+        services.GetRequiredService<ILogger<PostgresBookingSagaCoordinator>>(),
+        crashAfterChargeOnce,
+        slowStepMs));
+    builder.Services.AddHostedService<PostgresBookingSagaRecoveryWorker>();
+    builder.Services.AddSingleton(services => new PostgresPreparedTransactionRecovery(
+        connectionString,
+        paymentsConnectionString,
+        services.GetRequiredService<ILogger<PostgresPreparedTransactionRecovery>>()));
+    builder.Services.AddHostedService<PreparedTransactionRecoveryWorker>();
+    builder.Services.AddSingleton<IReservationReader>(
+        services => new PostgresReservationReader(
+            connectionString,
+            replicaConnectionString,
+            services.GetRequiredService<AvailabilityStats>()));
+    builder.Services.AddScoped<ISpecialRequestStore>(
+        _ => new PostgresSpecialRequestStore(connectionString, nodeId));
     builder.Services.AddSingleton<EmailNotificationSender>(_ => new EmailNotificationSender(emailSeconds));
-    builder.Services.AddSingleton<QueuedNotificationSender>(services => new QueuedNotificationSender(
-        services.GetRequiredService<EmailNotificationSender>(),
-        services.GetRequiredService<NotificationQueueStats>(),
-        services.GetRequiredService<ILogger<QueuedNotificationSender>>(),
-        queueCapacity));
     builder.Services.AddSingleton<INotificationSender>(services =>
-        services.GetRequiredService<QueuedNotificationSender>());
-    builder.Services.AddHostedService(services =>
-        services.GetRequiredService<QueuedNotificationSender>());
-    builder.Services.AddScoped<IPaymentService, SimulatedPaymentService>();
+        services.GetRequiredService<EmailNotificationSender>());
+    builder.Services.AddSingleton<IRedisStreamBroker>(_ => new RedisStreamBroker(brokerConnectionString));
+    builder.Services.AddSingleton<IOutboxStore>(_ => new PostgresOutboxStore(backgroundConnectionString));
+    builder.Services.AddSingleton<OutboxRelay>(services => new OutboxRelay(
+        services.GetRequiredService<IOutboxStore>(),
+        services.GetRequiredService<IRedisStreamBroker>()));
+    builder.Services.AddHostedService(services => new PostgresOutboxRelayWorker(
+        services.GetRequiredService<OutboxRelay>(),
+        services.GetRequiredService<IRedisStreamBroker>(),
+        services.GetRequiredService<ILogger<PostgresOutboxRelayWorker>>(),
+        crashBeforeMarkOnce));
+    builder.Services.AddSingleton<PostgresEmailService>(services => new PostgresEmailService(
+        backgroundConnectionString,
+        services.GetRequiredService<IRedisStreamBroker>(),
+        services.GetRequiredService<INotificationSender>()));
+    builder.Services.AddHostedService<PostgresEmailServiceWorker>();
     builder.Services.AddScoped<IBookingRequestScope>(services => new BookingRequestScope(
         services.GetRequiredService<IRoomCatalog>(),
         services.GetRequiredService<IReservationStore>(),
         services.GetRequiredService<INotificationSender>(),
-        services.GetRequiredService<ReservationsDbContext>(),
-        services.GetRequiredService<PostgresIdempotencyStore>(),
+        services.GetRequiredService<PostgresBookingCoordinator>(),
+        services.GetRequiredService<PostgresBookingSagaCoordinator>(),
+        bookingWorkflow,
         slowStepMs));
 
     var app = builder.Build();

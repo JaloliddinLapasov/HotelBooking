@@ -108,9 +108,43 @@ paths:
           $ref: "#/components/responses/Problem"
         "409":
           $ref: "#/components/responses/Problem"
+        "402":
+          $ref: "#/components/responses/Problem"
+        "503":
+          $ref: "#/components/responses/Problem"
         "422":
           $ref: "#/components/responses/Problem"
   /reservations/{id}:
+    get:
+      operationId: getReservation
+      summary: Read a reservation from the replica unless a recent write pinned this client to primary
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+          example: R101
+        - name: hotel-wrote-at
+          in: cookie
+          required: false
+          description: Unix-millisecond timestamp set by the last successful reservation write; reads within the configured five-second default window use the primary.
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Reservation details; hotel-read-from identifies the database used.
+          headers:
+            hotel-read-from:
+              schema:
+                type: string
+                enum: [primary, replica]
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReservationDetails"
+        "404":
+          $ref: "#/components/responses/Problem"
     delete:
       operationId: cancelReservation
       summary: Cancel a confirmed reservation
@@ -126,6 +160,71 @@ paths:
           description: Cancelled; the nights are free again.
         "404":
           $ref: "#/components/responses/Problem"
+  /reservations/{id}/special-request:
+    put:
+      operationId: updateSpecialRequest
+      summary: Update a reservation special request using its version vector
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [specialRequest, version]
+              properties:
+                specialRequest:
+                  type: string
+                  maxLength: 500
+                version:
+                  $ref: "#/components/schemas/VersionVector"
+            example:
+              specialRequest: "Quiet room, please"
+              version:
+                A: 2
+                B: 1
+      responses:
+        "200":
+          description: The request was stored and the local machine counter was advanced.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [specialRequest, version]
+                properties:
+                  specialRequest:
+                    type: [string, "null"]
+                  version:
+                    $ref: "#/components/schemas/VersionVector"
+        "400":
+          $ref: "#/components/responses/Problem"
+        "404":
+          $ref: "#/components/responses/Problem"
+        "409":
+          description: The supplied version is stale or concurrent; response contains current request and version.
+          content:
+            application/problem+json:
+              schema:
+                type: object
+                required: [title, status, detail, specialRequest, version]
+                properties:
+                  title:
+                    type: string
+                    const: VersionConflict
+                  status:
+                    type: integer
+                    const: 409
+                  detail:
+                    type: string
+                  specialRequest:
+                    type: [string, "null"]
+                  version:
+                    $ref: "#/components/schemas/VersionVector"
 components:
   schemas:
     Room:
@@ -187,13 +286,44 @@ components:
           enum: [Confirmed]
         notificationFailed:
           type: boolean
+    ReservationDetails:
+      type: object
+      required: [id, guestName, guestEmail, room, checkIn, checkOut, status, specialRequest, version]
+      properties:
+        id:
+          type: string
+        guestName:
+          type: string
+        guestEmail:
+          type: string
+        room:
+          type: string
+        checkIn:
+          type: string
+          format: date
+        checkOut:
+          type: string
+          format: date
+        status:
+          type: string
+          enum: [Pending, Confirmed, Cancelled]
+        specialRequest:
+          type: [string, "null"]
+        version:
+          $ref: "#/components/schemas/VersionVector"
+    VersionVector:
+      type: object
+      description: Per-machine non-negative counters; machine keys are emitted in sorted order.
+      additionalProperties:
+        type: integer
+        minimum: 0
     Problem:
       type: object
       required: [title, status, detail]
       properties:
         title:
           type: string
-          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, IdempotencyKeyReused]
+          enum: [Unavailable, InvalidDates, UnknownRoom, InvalidRequest, NotFound, IdempotencyKeyReused, DepositDeclined, TransactionUnavailable, DepositUnconfirmed, RoomWithdrawn, VersionConflict]
           description: Stable value clients compare.
         status:
           type: integer

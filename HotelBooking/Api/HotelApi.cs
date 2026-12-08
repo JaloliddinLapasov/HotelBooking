@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Npgsql;
 using HotelBooking.Notifications;
 using HotelBooking.Reservations;
 using HotelBooking.Rooms;
@@ -13,6 +14,7 @@ public static class HotelApi
 
     public static void Map(WebApplication app, IServiceScopeFactory scopeFactory, string openApiYaml)
     {
+        var logger = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("HotelBooking.Api.HotelApi");
         app.MapGet("/openapi.yaml", () => Results.Text(openApiYaml, "application/yaml"));
 
         app.MapGet("/stats", (AvailabilityStats stats, NotificationQueueStats notifications) =>
@@ -32,7 +34,10 @@ public static class HotelApi
 
         app.MapGet("/rooms/availability", (
             HttpRequest request,
+            HttpResponse response,
             IAvailabilityCache cache,
+            IReservationReader reader,
+            ReadYourWritesPolicy readYourWrites,
             AvailabilityStats stats,
             CancellationToken cancellationToken) =>
         {
@@ -54,9 +59,12 @@ public static class HotelApi
             var availableRooms = lookup.Rooms;
             if (availableRooms is null)
             {
-                using var scope = scopeFactory.CreateScope();
-                var work = scope.ServiceProvider.GetRequiredService<IBookingRequestScope>();
-                availableRooms = work.Bookings.FindFreeRooms(stay);
+                var read = ReadWithFallback(
+                    readYourWrites.ShouldReadFromPrimary(request),
+                    readFromPrimary => reader.FindFreeRooms(stay, readFromPrimary),
+                    logger);
+                availableRooms = read.Value;
+                response.Headers["hotel-read-from"] = read.ReadFromPrimary ? "primary" : "replica";
                 cache.Set(stay, lookup.Version, availableRooms);
             }
 
@@ -77,9 +85,92 @@ public static class HotelApi
                 hasNext ? rooms[^1].Number : null));
         });
 
+        app.MapGet("/reservations/{id}", (
+            string id,
+            HttpRequest request,
+            HttpResponse response,
+            IReservationReader reader,
+            ReadYourWritesPolicy readYourWrites) =>
+        {
+            var read = ReadWithFallback(
+                readYourWrites.ShouldReadFromPrimary(request),
+                readFromPrimary => reader.Find(id, readFromPrimary),
+                logger);
+            response.Headers["hotel-read-from"] = read.ReadFromPrimary ? "primary" : "replica";
+            response.Headers.CacheControl = "no-store";
+            response.Headers.Vary = "Cookie";
+            return read.Value is null
+                ? Problem(404, "NotFound", $"There is no reservation with id {id}.")
+                : Results.Ok(read.Value);
+        });
+
+        app.MapPut("/reservations/{id}/special-request", async (
+            string id,
+            HttpRequest request,
+            HttpResponse response,
+            IServiceScopeFactory services,
+            ReadYourWritesPolicy readYourWrites,
+            CancellationToken cancellationToken) =>
+        {
+            if (!request.HasJsonContentType())
+            {
+                return Problem(400, "InvalidRequest", "The request body must use application/json.");
+            }
+
+            SpecialRequestRequest? body;
+            try
+            {
+                body = await request.ReadFromJsonAsync<SpecialRequestRequest>(JsonOptions, cancellationToken);
+            }
+            catch (JsonException)
+            {
+                return Problem(400, "InvalidRequest", "The request body must contain a specialRequest and version object.");
+            }
+            catch (BadHttpRequestException)
+            {
+                return Problem(400, "InvalidRequest", "The request body must contain a specialRequest and version object.");
+            }
+
+            if (body?.SpecialRequest is null ||
+                body.SpecialRequest.Length > 500 ||
+                !VersionVector.IsValid(body.Version))
+            {
+                return Problem(
+                    400,
+                    "InvalidRequest",
+                    "specialRequest must be no longer than 500 characters and version must contain non-negative counters.");
+            }
+
+            using var scope = services.CreateScope();
+            var store = scope.ServiceProvider.GetRequiredService<ISpecialRequestStore>();
+            var result = store.Update(id, body.SpecialRequest.Trim(), body.Version!);
+            if (!result.Found)
+            {
+                return Problem(404, "NotFound", $"There is no reservation with id {id}.");
+            }
+
+            if (result.Conflict)
+            {
+                return Results.Json(
+                    new SpecialRequestConflictResponse(
+                        "VersionConflict",
+                        StatusCodes.Status409Conflict,
+                        "The supplied version is stale or concurrent. Reload the reservation before retrying.",
+                        result.SpecialRequest,
+                        result.Version),
+                    statusCode: StatusCodes.Status409Conflict,
+                    contentType: "application/problem+json");
+            }
+
+            readYourWrites.PinReadsToPrimary(response);
+            return Results.Ok(new SpecialRequestResponse(result.SpecialRequest, result.Version));
+        });
+
         app.MapPost("/reservations", async (
             HttpRequest request,
+            HttpResponse response,
             IAvailabilityCache cache,
+            ReadYourWritesPolicy readYourWrites,
             CancellationToken cancellationToken) =>
         {
             if (!request.HasJsonContentType())
@@ -144,18 +235,30 @@ public static class HotelApi
             var requestHash = CreateRequestHash(guest, room, stay);
             var execution = work.Reserve(guest, room, stay, idempotencyKey, requestHash);
             var result = execution.Result;
+            if (result.Outcome is "DepositUnconfirmed" or "TransactionUnavailable")
+            {
+                cache.Invalidate();
+            }
 
             return result.Outcome switch
             {
-                "Accepted" => RespondToAcceptedBooking(cache, result, execution.Replayed),
+                "Accepted" => RespondToAcceptedBooking(cache, response, readYourWrites, result, execution.Replayed),
                 "Unavailable" => Problem(409, "Unavailable", "The room is booked for at least one night of the stay."),
                 "InvalidDates" => Problem(400, "InvalidDates", "checkOut must be after checkIn."),
                 "IdempotencyKeyReused" => Problem(422, "IdempotencyKeyReused", "This key was used for a different request."),
+                "DepositDeclined" => Problem(402, "DepositDeclined", "The guest does not have enough EUR balance for the booking deposit."),
+                "TransactionUnavailable" => Problem(503, "TransactionUnavailable", "The booking could not be completed across the hotel and payment databases. Retry with the same Idempotency-Key."),
+                "DepositUnconfirmed" => Problem(503, "DepositUnconfirmed", "The card company could not confirm the deposit. Retry with the same Idempotency-Key."),
+                "RoomWithdrawn" => Problem(409, "RoomWithdrawn", "The room was withdrawn from service after the deposit; the booking was compensated."),
                 _ => throw new InvalidOperationException($"Unexpected booking outcome: {result.Outcome}")
             };
         });
 
-        app.MapDelete("/reservations/{id}", (string id, IAvailabilityCache cache) =>
+        app.MapDelete("/reservations/{id}", (
+            string id,
+            HttpResponse response,
+            IAvailabilityCache cache,
+            ReadYourWritesPolicy readYourWrites) =>
         {
             using var scope = scopeFactory.CreateScope();
             var work = scope.ServiceProvider.GetRequiredService<IBookingRequestScope>();
@@ -166,12 +269,15 @@ public static class HotelApi
             }
 
             cache.Invalidate();
+            readYourWrites.PinReadsToPrimary(response);
             return Results.NoContent();
         });
     }
 
     private static IResult RespondToAcceptedBooking(
         IAvailabilityCache cache,
+        HttpResponse response,
+        ReadYourWritesPolicy readYourWrites,
         BookingResult result,
         bool replayed)
     {
@@ -180,9 +286,31 @@ public static class HotelApi
             cache.Invalidate();
         }
 
+        readYourWrites.PinReadsToPrimary(response);
         return Results.Json(
             new ReservationResponse(result.ReservationId!, "Confirmed", result.NotificationFailed),
             statusCode: StatusCodes.Status201Created);
+    }
+
+    private static (T Value, bool ReadFromPrimary) ReadWithFallback<T>(
+        bool readFromPrimary,
+        Func<bool, T> read,
+        ILogger logger)
+    {
+        if (readFromPrimary)
+        {
+            return (read(true), true);
+        }
+
+        try
+        {
+            return (read(false), false);
+        }
+        catch (Exception exception) when (exception is NpgsqlException or TimeoutException)
+        {
+            logger.LogWarning(exception, "The replica did not answer; retrying the read on the primary.");
+            return (read(true), true);
+        }
     }
 
     private static string CreateRequestHash(Guest guest, Room room, DateRange stay)
@@ -241,6 +369,18 @@ public static class HotelApi
         string? CheckIn,
         string? CheckOut);
     private sealed record ReservationResponse(string Id, string Status, bool NotificationFailed);
+    private sealed record SpecialRequestRequest(
+        string? SpecialRequest,
+        Dictionary<string, int>? Version);
+    private sealed record SpecialRequestResponse(
+        string? SpecialRequest,
+        IReadOnlyDictionary<string, int> Version);
+    private sealed record SpecialRequestConflictResponse(
+        string Title,
+        int Status,
+        string Detail,
+        string? SpecialRequest,
+        IReadOnlyDictionary<string, int> Version);
     private sealed record StatsResponse(
         long Searches,
         long DatabaseQueries,

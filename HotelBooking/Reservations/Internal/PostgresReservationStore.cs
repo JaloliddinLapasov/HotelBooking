@@ -1,6 +1,7 @@
 using HotelBooking.Rooms;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using System.Text.Json;
 
 namespace HotelBooking.Reservations.Internal;
 
@@ -16,7 +17,7 @@ public sealed class PostgresReservationStore(
     public bool HasOverlap(Room room, DateRange stay) =>
         context.Reservations.Any(reservation =>
             reservation.Room == room.Number &&
-            reservation.Status == ReservationStatus.Confirmed.ToString() &&
+            reservation.Status != ReservationStatus.Cancelled.ToString() &&
             reservation.CheckIn < stay.CheckOut &&
             stay.CheckIn < reservation.CheckOut);
 
@@ -70,7 +71,9 @@ public sealed class PostgresReservationStore(
         Room = reservation.Room.Number,
         CheckIn = reservation.Stay.CheckIn,
         CheckOut = reservation.Stay.CheckOut,
-        Status = reservation.Status.ToString()
+        Status = reservation.Status.ToString(),
+        SpecialRequest = reservation.SpecialRequest,
+        Version = JsonSerializer.Serialize(reservation.Version)
     };
 
     private static Reservation ToReservation(ReservationRow row, IReadOnlyList<Room> rooms) =>
@@ -80,5 +83,8 @@ public sealed class PostgresReservationStore(
             rooms.SingleOrDefault(room => room.Number == row.Room)
                 ?? throw new InvalidOperationException($"Room {row.Room} was not found in the Rooms catalog."),
             new DateRange(row.CheckIn, row.CheckOut),
-            Enum.Parse<ReservationStatus>(row.Status));
+            Enum.Parse<ReservationStatus>(row.Status),
+            row.SpecialRequest,
+            JsonSerializer.Deserialize<Dictionary<string, int>>(row.Version)
+                ?? throw new InvalidOperationException($"Reservation {row.Id} has an invalid version vector."));
 }

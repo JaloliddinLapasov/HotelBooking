@@ -77,3 +77,12 @@ Confirmed bookings enqueue their email in a bounded channel and return without w
 
 # P11 safe retry
 `Idempotency-Key` claims and reservation inserts share a PostgreSQL transaction. A duplicate-key unique violation is handled only after rolling back that transaction; the stored hash selects either the original 201 response or a 422 mismatch. The API retry helper uses capped exponential full jitter, a five-attempt ceiling, and an overall deadline. See [adr-005-idempotent-booking.md](adr-005-idempotent-booking.md).
+
+# P12a read replica
+PostgreSQL streams WAL asynchronously to a physical read replica. Reservation detail reads and availability cache misses use the replica by default, while a successful booking or cancellation issues a five-second HttpOnly cookie that routes that client's follow-up reads to the primary. `hotel-read-from` makes the selected source observable, and [replica-lag.md](replica-lag.md) records three burst measurements. See [adr-006-read-replica.md](adr-006-read-replica.md).
+
+# P12b two database owners and 2PC
+Hotel reservations and guest balances live in separate PostgreSQL databases. The selectable `two-phase` workflow prepares `booking-R###` and `payment-R###`, persists its decision on the hotel primary before resolving either prepared transaction, and runs a recovery worker for leftovers. The P12b trace and coordination cost are in [two-databases.md](two-databases.md) and [two-phase-cost.md](two-phase-cost.md); see [ADR-007](adr-007-two-phase-commit.md).
+
+# P12c saga, outbox, and version vectors
+The default booking workflow persists a room hold and saga state, calls an idempotent card-company adapter, rechecks `rooms.in_service`, and confirms with an outbox row in one hotel transaction. Recovery advances incomplete work and compensates a charge if the room cannot be confirmed. The Redis Streams relay is at-least-once and the email consumer deduplicates by note ID. Special requests persist text and a sorted per-machine version vector; stale or concurrent writes return 409 rather than silently overwriting one another. Live traces and the clash table are in [saga-trace.md](saga-trace.md), [outbox-trace.md](outbox-trace.md), and [clash-report.md](clash-report.md); see [ADR-008](adr-008-saga-outbox.md).
